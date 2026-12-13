@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0a081c" />
+    <meta
+      name="description"
+      content="Play KL Afterlight: Bukit Bintang Zero, a cel-shaded rooftop arena shooter in neon Kuala Lumpur."
+    />
+    <link rel="icon" href="/mark.svg" />
+    <link rel="preload" as="image" href="/art/arya.webp" />
+    <title>KL AFTERLIGHT: BUKIT BINTANG ZERO</title>
+  </head>
+  <body data-mode="menu">
+    <main id="title">
+      <div class="art"></div>
+      <div class="shade"></div>
+      <div id="embers"></div>
+      <div class="location">
+        <i data-icon="locate"></i>
+        <div>KUALA LUMPUR, MY<small>03°08′ N &nbsp;101°42′ E</small></div>
+      </div>
+      <div class="menu">
+        <h1 aria-label="KL Afterlight: Bukit Bintang Zero">
+          <img src="/wordmark.svg" alt="KL AFTERLIGHT" />
+          <span>BUKIT BINTANG ZERO</span>
+        </h1>
+        <div class="choices">
+          <button id="start" class="action main">
+            <i data-icon="play"></i>Start Game<i class="end" data-icon="fast"></i>
+          </button>
+          <button id="controls" class="action"><i data-icon="pad"></i>Controls</button>
+          <button id="settings" class="action"><i data-icon="gear"></i>Settings</button>
+        </div>
+      </div>
+      <div class="version"><b></b> VER. 1.0.0</div>
+      <div class="operative">
+        <div class="pin"></div>
+        <small>OPERATIVE</small>ARYA-07
+      </div>
+    </main>
+    <div id="world"></div>
+    <div id="hud" hidden>
+      <canvas id="effects"></canvas>
+      <div class="wave">
+        <small><em></em> WAVE <b id="wave">01</b> / 05</small>
+        <div><span id="count">0</span> HOSTILES</div>
+      </div>
+      <div class="score"><small>SCORE</small><span id="points">000000</span></div>
+      <div id="boss" hidden>
+        <small>HARIMAU <span>//</span> ZERO</small>
+        <div class="meter"><b></b></div>
+      </div>
+      <div id="combo">
+        <div id="rank">C</div>
+        <span id="hits">0 HITS</span>
+        <div class="meter"><b></b></div>
+      </div>
+      <div class="status">
+        <img src="/art/portrait.webp" alt="" />
+        <div class="vitals">
+          <div>
+            ARYA-07 <span><b id="hp">100</b> HP</span>
+          </div>
+          <div id="health" class="meter"><b></b></div>
+          <div id="dash" class="meter"><b></b></div>
+          <small><strong>SHIFT</strong> BLINK DASH</small>
+        </div>
+      </div>
+      <div class="abilities">
+        <button id="overdrive" aria-label="Teh Tarik Overdrive">
+          <i data-icon="cup"></i><span></span><small>OVERDRIVE</small><strong>Q</strong>
+        </button>
+        <button id="arc" aria-label="Keris Plasma Arc">
+          <i data-icon="bolt"></i><span></span><small>KERIS ARC</small><strong>E</strong>
+        </button>
+      </div>
+      <div id="aim"><i></i></div>
+      <div id="banner"></div>
+      <div id="power" hidden>TEH TARIK OVERDRIVE <b></b></div>
+      <div id="touch">
+        <div id="stick"><b></b></div>
+        <button id="blink" aria-label="Dash" data-icon="fast"></button
+        ><button id="jump" aria-label="Jump" data-icon="jump"></button
+        ><button id="shoot" aria-label="Shoot" data-icon="locate"></button>
+      </div>
+    </div>
+    <aside>
+      <button id="sound" class="square" title="Mute (M)" aria-label="Mute audio" data-icon="sound"></button>
+      <button
+        id="full"
+        class="square"
+        title="Fullscreen (F)"
+        aria-label="Fullscreen"
+        data-icon="full"
+      ></button>
+      <button
+        id="pause"
+        class="square"
+        title="Pause (Esc)"
+        aria-label="Pause"
+        data-icon="pause"
+        hidden
+      ></button>
+    </aside>
+    <dialog id="panel"></dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
