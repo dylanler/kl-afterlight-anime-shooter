@@ -726,7 +726,7 @@ export class Game {
     label(
       'rank',
       this.combo >= 30
-        ? 'SS PADU!'
+        ? 'SS EPIC!'
         : this.combo >= 18
           ? 'S'
           : this.combo >= 11
