@@ -735,7 +735,7 @@ export class Game {
               ? 'B'
               : 'C',
     )
-    label('hits', this.combo + ' HITS')
+    label('hits', this.combo + (this.combo === 1 ? ' HIT' : ' HITS'))
     bar('health', this.hp * 0.01)
     bar('dash', this.energy / 2)
     $('combo').hidden = this.combo === 0
