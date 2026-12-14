@@ -85,6 +85,13 @@ button svg {
 }
 #world {
   z-index: -1;
+  background: #180e38 url(/art/skyline.webp) center / cover;
+}
+#world canvas {
+  display: block;
+}
+#start:disabled {
+  cursor: progress;
 }
 .art {
   background: url(/art/arya.webp) 28% 20% / cover no-repeat;
@@ -126,12 +133,13 @@ button svg {
 }
 aside {
   position: absolute;
-  right: var(--gutter);
-  top: var(--edge);
+  right: max(var(--gutter), env(safe-area-inset-right));
+  top: max(var(--edge), env(safe-area-inset-top));
   display: flex;
   gap: 10px;
 }
 .square {
+  min-width: 44px;
   width: clamp(42px, 5.5vh, 60px);
   aspect-ratio: 1;
   border: 1px solid #e8dcff78;

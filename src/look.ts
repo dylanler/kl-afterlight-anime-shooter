@@ -46,7 +46,7 @@ function environment(renderer: T.WebGLRenderer) {
   const probe = pmrem.fromEquirectangular(source)
   source.dispose()
   pmrem.dispose()
-  return probe.texture
+  return probe
 }
 
 // One HDR scene buffer. Reuse its depth for short-range occlusion so that
@@ -90,7 +90,8 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
   const fill = new T.DirectionalLight(0x87baff, 0.93)
   fill.position.set(-5, 3, 1)
   scene.add(sun, sun.target, fill)
-  scene.environment = environment(renderer)
+  let probe = environment(renderer)
+  scene.environment = probe.texture
   scene.environmentIntensity = 0.88
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFSoftShadowMap
@@ -178,6 +179,13 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
   })
   const quad = new FullScreenQuad(output)
   return {
+    restore() {
+      // Three rebuilds ordinary textures on demand. The filtered reflection
+      // probe exists only on the GPU and needs to be painted again.
+      probe.dispose()
+      probe = environment(renderer)
+      scene.environment = probe.texture
+    },
     resize() {
       const { width, height } = renderer.domElement
       frame.setSize(width,height)

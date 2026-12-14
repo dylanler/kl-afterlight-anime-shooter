@@ -1,17 +1,22 @@
 import * as T from 'three'
 import { createLook } from './look'
+import { skyReady } from './sky'
 import { arena, obstacles, X, Z } from './arena'
 import { operative, mecha, type Kind } from './models'
 import { V, clamp, glow, shadow, cyan, lime, pink } from './graphics'
 import { Input } from './input'
 import { sound, prefs } from './audio'
 import { makeBolt } from './plasma'
-import { Framing, signSafeZone } from './framing'
+import { Framing } from './framing'
 import { Effects } from './effects'
-import { BufferedAction, counterWindow, coverTime, exposedCore, impact, tigerAttack, tigerWindup, warning } from './combat'
+import {
+  BufferedAction, bearing, counterWindow, coverTime, exposedCore, focusSpeed,
+  impact, overdriveSpeed, playerTime, tigerAttack, tigerWindup, warning,
+} from './combat'
 
 // The 3D signs are painted once, so ensure the fonts are ready before launch.
-export const ready = Promise.all([
+export const ready = Promise.allSettled([
+  skyReady,
   document.fonts.load('800 64px AlorSC', '亚罗街'),
   document.fonts.load('800 64px AlorTamil', 'உணவகம்'),
   document.fonts.load('italic 900 64px "Barlow Condensed"'),
@@ -80,6 +85,9 @@ const pads = [
 const toText = (n: number, count = 2) => String(n).padStart(count, '0')
 const smallScreen = matchMedia('(pointer:coarse)').matches
 const gravity = 21
+// The last quarter-second of a drop is targetable. Count these enemies
+// as active on the same frame that shots and Keris can connect.
+const targetableDrop = 0.25
 const spawnHP = { drone: 64, sentinel: 125, boss: 2100 }
 const cover = obstacles.map(
   (o) => new T.Box3(new V(o.x - o.w / 2, 0, o.z - o.d / 2), new V(o.x + o.w / 2, o.h, o.z + o.d / 2)),
@@ -109,7 +117,6 @@ export class Game {
   private fx = new Effects(this.scene)
   private updateArena = arena(this.scene)
   private framing = new Framing()
-  private dock = signSafeZone(this.scene)
   private arya = operative(this.scene)
   private input: Input
   private prototypes = { drone: mecha('drone'), sentinel: mecha('sentinel'), boss: mecha('boss') }
@@ -149,17 +156,48 @@ export class Game {
   private sampleFrames = 0
   private sampleTime = 0
   private raf = 0
+  private restoring = false
+  get available() {
+    return !this.restoring && !this.renderer.getContext().isContextLost()
+  }
   constructor(
     pause: () => void,
     private finish: (won: boolean, stats: number[]) => void,
+    graphicsChanged: () => void,
   ) {
-    this.input = new Input(pause)
     this.scene.background = new T.Color(0x291654)
-    $('world').append(this.renderer.domElement)
-    window.addEventListener('resize', this.resize)
+    // Finish allocating the drawing buffers before installing global input
+    // handlers so a failed launch can retry without duplicate listeners.
     this.resize()
+    this.input = new Input(pause)
+    const canvas = this.renderer.domElement
+    canvas.addEventListener('webglcontextlost', event => {
+      event.preventDefault()
+      this.restoring = true
+      canvas.hidden = true
+      this.stop()
+      graphicsChanged()
+    })
+    canvas.addEventListener('webglcontextrestored', () => {
+      // Three's own listener runs first. Repaint the paused frame before
+      // offering Resume and lower the buffer cost after a GPU reset.
+      try {
+        this.look.restore()
+        this.quality = 0.75
+        this.restoring = false
+        this.resize()
+        canvas.hidden = !this.available
+      } catch (error) {
+        console.error(error)
+        this.restoring = true
+      }
+      graphicsChanged()
+    })
+    $('world').append(canvas)
+    window.addEventListener('resize', this.resize)
   }
   private resize = () => {
+    if (!this.available) return
     const ratio = innerWidth / innerHeight
     this.camera.aspect = ratio
     this.camera.fov = ratio < 0.9 ? 69 : 56
@@ -170,9 +208,9 @@ export class Game {
     this.renderer.setSize(innerWidth, innerHeight)
     this.look.resize()
     this.fx.resize()
-    if (!this.input.active && this.wave) this.render(0)
+    if (this.wave && !this.input.active) this.render(0)
   }
-  start() {
+  prepareRound() {
     for (const e of this.foes) this.removeFoe(e)
     for (const b of this.bolts) this.scene.remove(b.obj)
     this.foes = []
@@ -192,10 +230,13 @@ export class Game {
     this.fx.clear()
     sound.round()
     this.spawn()
-    this.resume()
+    // Draw a complete frame under the title before starting either clock.
+    this.updatePlayer(0)
+    this.moveFoes(0, 0)
+    if (this.available) this.render(0)
   }
   resume() {
-    if (this.input.active) return
+    if (this.input.active || !this.available) return
     this.input.start()
     this.lastFrame = performance.now()
     sound.combat(true)
@@ -290,7 +331,7 @@ export class Game {
     this.shake = Math.max(0, this.shake - dt * 0.31)
     const shoot = this.input.firing || this.input.actions.has('Fire')
     this.updatePlayer(dt)
-    const worldTime = dt * (this.slow > 0 ? 0.24 : this.focus > 0 ? 0.34 : 1)
+    const worldTime = dt * (this.slow > 0 ? overdriveSpeed : this.focus > 0 ? focusSpeed : 1)
     this.moveFoes(worldTime, dt)
     this.moveBolts(worldTime)
     if (shoot && this.fire <= 0) this.shoot()
@@ -370,7 +411,7 @@ export class Game {
       this.fx.shock(pos, 8, true)
       this.fx.sparks(pos, cyan, 26)
       for (const foe of this.foes.slice())
-        if (foe.drop <= 0.25 && foe.obj.position.distanceTo(pos) < 8.15) this.hit(foe, 145, false)
+        if (foe.drop <= targetableDrop && foe.obj.position.distanceTo(pos) < 8.15) this.hit(foe, 145, false)
       this.bolts = this.bolts.filter((b) => {
         if (b.obj.position.distanceTo(pos) > 8) return true
         this.scene.remove(b.obj)
@@ -512,8 +553,10 @@ export class Game {
     this.incoming = undefined
     if (this.dash > 0) return
     for (const bolt of this.bolts) {
-      const eta = impact(bolt.obj.position, bolt.velocity, this.arya.root.position)
-      if (eta <= warning && eta < this.eta && eta < bolt.blockedAt) {
+      const contact = impact(bolt.obj.position, bolt.velocity, this.arya.root.position)
+      if (contact >= bolt.blockedAt || contact > warning) continue
+      const eta = playerTime(contact, this.slow, this.focus)
+      if (eta <= warning && eta < this.eta) {
         this.eta = eta
         this.incoming = bolt
       }
@@ -593,7 +636,7 @@ export class Game {
       if (ray.intersectBox(box, contact)) nearest = Math.min(nearest, contact.distanceTo(ray.origin))
     if (ray.direction.y < 0) nearest = Math.min(nearest, -ray.origin.y / ray.direction.y)
     for (const e of this.foes) {
-      if (e.drop > 0.25) continue
+      if (e.drop > targetableDrop) continue
       const p = e.obj.position,
         s = e.obj.scale.x
       const dist = ray.origin.distanceTo(p)
@@ -666,14 +709,17 @@ export class Game {
     }
     lamp.intensity=nearest<Infinity?3.2:0
     this.fx.draw(dt, this.time, this.camera, this.foes, this.dash > 0, this.slow > 0, this.framing.reticle)
-    this.fx.threat(this.eta, this.energy >= 1, this.counters === 0, this.framing.reticle)
+    const angle = this.incoming ? bearing(this.incoming.obj.position, player, this.yaw) : 0
+    this.fx.threat(this.eta, this.energy >= 1, this.counters === 0, this.framing.reticle, angle)
     const bar = (id: string, f: number) =>
       (($(id).firstElementChild as HTMLElement).style.transform = 'scaleX(' + f + ')')
     const label = (id: string, val: string | number) => {
       if ($(id).textContent !== String(val)) $(id).textContent = String(val)
     }
     label('wave', toText(this.wave))
-    label('count', toText(this.foes.length))
+    const inbound = this.foes.reduce((total, foe) => total + Number(foe.drop > targetableDrop), 0)
+    label('count', toText(this.foes.length - inbound))
+    label('arrivals', inbound ? '+' + toText(inbound) + ' INCOMING' : '')
     label('points', toText(this.points, 6))
     label('hp', this.hp)
     $('hint').hidden = this.wave !== 1 || this.time > 3.15 || this.next > 0 || this.counters > 0
@@ -716,7 +762,6 @@ export class Game {
     ability('arc', this.e)
     this.look.followSun(this.arya.root.position)
     this.updateArena(this.time, this.camera, this.renderer, this.arya.root.position)
-    this.dock(this.camera)
     this.look.render(this.focus)
   }
 }

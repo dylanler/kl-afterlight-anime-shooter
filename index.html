@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <style>html { background: #0a0919; color-scheme: dark; }</style>
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
@@ -31,7 +32,7 @@
         </h1>
         <div class="choices">
           <button id="start" class="action main">
-            <i data-icon="play"></i>Start Game<i class="end" data-icon="fast"></i>
+            <i data-icon="play"></i><span id="launch" role="status">Start Game</span><i class="end" data-icon="fast"></i>
           </button>
           <button id="controls" class="action"><i data-icon="pad"></i>Controls</button>
           <button id="settings" class="action"><i data-icon="gear"></i>Settings</button>
@@ -48,7 +49,7 @@
       <canvas id="effects"></canvas>
       <div class="wave">
         <small><em></em> WAVE <b id="wave">01</b> / 05</small>
-        <div><span id="count">0</span> HOSTILES</div>
+        <div><span id="count">00</span> ACTIVE <span id="arrivals"></span></div>
       </div>
       <div class="score"><small>SCORE</small><span id="points">000000</span></div>
       <div id="boss" hidden>

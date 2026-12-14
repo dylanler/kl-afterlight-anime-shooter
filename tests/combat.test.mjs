@@ -1,10 +1,30 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3, Box3 } from 'three'
-import { BufferedAction, counterWindow, impact, coverTime, exposedCore, tigerAttack, tigerWindup, warning } from '../src/combat.ts'
+import {
+  BufferedAction, bearing, counterWindow, impact, coverTime, exposedCore,
+  overdriveSpeed, playerTime, tigerAttack, tigerWindup, warning,
+} from '../src/combat.ts'
 
 const feet = new Vector3()
 const incoming = new Vector3(0, 0, -10)
+
+test('the counter stays at 310ms through Overdrive and handles slowdowns expiring mid-flight', () => {
+  assert.equal(playerTime(0.31, 0, 0), counterWindow)
+  assert.ok(playerTime(0.31, 4.8, 0) > warning)
+  assert.ok(playerTime(0.311 * overdriveSpeed, 4.8, 0) > counterWindow)
+  assert.ok(playerTime(0.309 * overdriveSpeed, 4.8, 0) < counterWindow)
+  assert.ok(Math.abs(playerTime(0.124, 0.1, 0) - 0.2) < 1e-6)
+  assert.ok(Math.abs(playerTime(0.158, 0.1, 0.2) - 0.3) < 1e-6)
+})
+
+test('bolt bearings follow the camera and point down for a rear threat', () => {
+  const player = new Vector3(1, 0, 3)
+  assert.equal(bearing(new Vector3(1, 2, 1), player, 0), 0)
+  assert.equal(bearing(new Vector3(3, 2, 3), player, 0), Math.PI / 2)
+  assert.equal(bearing(new Vector3(1, 2, 5), player, 0), Math.PI)
+  assert.equal(bearing(new Vector3(-1, 1, 3), player, Math.PI / 2), 0)
+})
 
 test('a bolt enters warning then Balas then contact at the front edge of the player', () => {
   const bolt = new Vector3(0, 1, 7)

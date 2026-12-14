@@ -1,18 +1,28 @@
 import * as T from 'three'
 import { Form, glow, group, ink, PI } from './graphics'
 
+// Load both horizons alongside the title screen. A failed painting still
+// leaves the procedural sky, buildings and playable arena available.
+const loader = new T.ImageLoader()
+function panorama(name: string) {
+  const value = new T.Texture()
+  value.colorSpace = T.SRGBColorSpace
+  const ready = loader.loadAsync('/art/' + name + '.webp').then(image => {
+    value.image = image
+    value.needsUpdate = true
+  })
+  return { value, ready }
+}
+const sunset = panorama('skyline')
+const dusk = panorama('night')
+export const skyReady = Promise.allSettled([sunset.ready, dusk.ready])
+
 // Reconstruct a ray for every pixel. Only the horizon samples the paintings.
 // Keep the repeating edges within the open sky on either side of each painting.
 export function sky(scene: T.Scene) {
-  const loader = new T.TextureLoader()
-  const panorama = (name: string) => {
-    const texture = loader.load('/art/' + name + '.webp')
-    texture.colorSpace = T.SRGBColorSpace
-    return { value: texture }
-  }
   const backdrop = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
     depthWrite: false,
-    uniforms: { sunset: panorama('skyline'), dusk: panorama('night') },
+    uniforms: { sunset, dusk },
     vertexShader: `
       varying vec3 ray;
       void main() {

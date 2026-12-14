@@ -7,7 +7,7 @@ const touch = matchMedia('(pointer: coarse)').matches
 // One pair of shrinking brackets for the earliest collision, regardless of
 // volley size. The chevrons appear only while a counter can actually land.
 export function drawTiming(c: CanvasRenderingContext2D, eta: number, charged: boolean,
-  teach: boolean, aim: number) {
+  teach: boolean, aim: number, angle: number) {
   const ready = charged && eta <= counterWindow
   document.getElementById('blink')!.classList.toggle('ready', ready)
   if (eta > warning) return
@@ -34,8 +34,25 @@ export function drawTiming(c: CanvasRenderingContext2D, eta: number, charged: bo
   c.strokeStyle = tint
   c.lineWidth = ready ? 3.5 : 2
   c.stroke()
+  // The dart tracks the projectile itself, including orphaned shots.
+  c.save()
+  c.rotate(angle)
+  c.translate(0, -r - (ready ? 19 : 9))
+  c.beginPath()
+  c.moveTo(0, -10)
+  c.lineTo(9, 5)
+  c.lineTo(0, 2)
+  c.lineTo(-9, 5)
+  c.closePath()
+  c.strokeStyle = ink
+  c.lineWidth = 4
+  c.stroke()
+  c.fillStyle = tint
+  c.fill()
+  c.restore()
   if (ready && teach) {
     const key = touch ? 'BLINK' : 'SHIFT'
+    if (Math.cos(angle) < -0.45) c.translate(0, -76)
     c.fillStyle = tint
     c.fillRect(-24, 29, 48, 18)
     c.font = 'italic 900 15px "Barlow Condensed"'

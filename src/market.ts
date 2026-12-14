@@ -71,7 +71,6 @@ function lightbox(parent:T.Group,label:string, sub:string, color:number, back:st
   const face=card(parent,map,0,y,.191,width,height)
   map.anisotropy=8
   face.name=label
-  face.userData.horizontalSign=!vertical
   face.material.color.setScalar(1.27)
   face.material.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',

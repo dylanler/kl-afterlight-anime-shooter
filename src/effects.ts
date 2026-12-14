@@ -83,9 +83,9 @@ export class Effects {
       })
     }
   }
-  threat(eta: number, charged: boolean, teach: boolean, aim: number) {
+  threat(eta: number, charged: boolean, teach: boolean, aim: number, angle: number) {
     if (this.cutIn > 0) drawCutIn(this.c, this.portrait, 1 - this.cutIn / 0.8)
-    drawTiming(this.c, eta, charged, teach, aim)
+    drawTiming(this.c, eta, charged, teach, aim, angle)
   }
   tracer(a: T.Vector3, b: T.Vector3) {
     const beam=tracer(a,b)

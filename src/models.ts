@@ -224,8 +224,37 @@ export function operative(scene: T.Scene) {
 }
 
 export type Kind = 'drone' | 'sentinel' | 'boss'
+
+// A soft wash behind each chassis, before transparent lights and plasma.
+// Offset along the eye ray so it stays centred at oblique viewing angles.
+// Depth testing leaves foreground cover and the model itself untouched.
+const backdrop = new T.Mesh(new T.PlaneGeometry(), new T.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  vertexShader: `
+    varying vec2 q;
+    void main() {
+      q=2.*uv-1.;
+      vec4 p=modelViewMatrix*vec4(0.,0.,0.,1.);
+      float size=length(modelMatrix[0].xyz);
+      float offset=1.+.8*size/max(.1,-p.z);
+      p.xy+=position.xy*vec2(4.9,3.8)*size;
+      p.xyz*=offset;
+      gl_Position=projectionMatrix*p;
+    }`,
+  fragmentShader: `
+    varying vec2 q;
+    void main() {
+      float fade=1.-smoothstep(.17,1.,dot(q,q));
+      gl_FragColor=vec4(.012,.004,.038,.81*fade*fade);
+    }`,
+}))
+backdrop.renderOrder=-1
+backdrop.frustumCulled=false
+
 export function mecha(kind: Kind) {
   const obj = new T.Group()
+  obj.add(backdrop.clone())
   const boss = kind === 'boss',
     walker = kind === 'sentinel'
   const armor = boss ? 0xffa42a : walker ? 0x9190c3 : snow
@@ -234,8 +263,9 @@ export function mecha(kind: Kind) {
     .box(charcoal, 0, -0.176, -0.08, 0.685, 0.26, 0.636, 0.012)
     .box(armor, 0, 0.223, 0.079, 0.696, 0.167, 0.584, 0.013)
     .box(steel, 0, -0.235, 0.332, 0.416, 0.118, 0.12, 0.01)
-    .drum(ink, 0, 0, 0.391, 0.226, 0.174, 0.01, PI / 2)
-    .drum(pink, 0, 0, 0.491, 0.168, 0.06, 0.005, PI / 2, 0, false)
+    .drum(ink, 0, 0, 0.391, 0.249, 0.174, 0.01, PI / 2)
+    .drum(0xffc045, 0, 0, 0.481, 0.197, 0.032, 0, PI / 2, 0, false)
+    .drum(0xd62132, 0, 0, 0.491, 0.168, 0.06, 0.005, PI / 2, 0, false)
     .drum(0xffedcb, 0, 0, 0.533, 0.097, 0.035, 0, PI / 2, 0, false)
   for (const s of [-1, 1]) {
     f.box(armor, s * 0.276, 0.135, 0.398, 0.359, 0.121, 0.212, 0.013, s * 0.32)
@@ -276,8 +306,8 @@ export function mecha(kind: Kind) {
     }
   }
   f.build(obj).castShadow=true
-  glow(obj, pink, 0, 0, 0.563, 1.12, 0.87)
-  glow(obj, pink, 0, 0, 0.56, 1.69, 0.111)
+  glow(obj, 0xff6325, 0, 0, 0.563, 0.93, 0.71)
+  glow(obj, 0xffac45, 0, 0, 0.56, 1.4, 0.09)
   if (boss) {
     // Two hinged cheek plates unfold into fangs as the core charges.
     for (const side of [-1, 1]) {

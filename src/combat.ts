@@ -1,10 +1,26 @@
 import { Box3, Ray, Vector3 } from 'three'
 
-// In enemy-clock seconds. Overdrive stretches both the cue and the catch.
+// The timing ring runs on Arya's clock, even during a time slowdown.
 export const warning = 0.72
 export const counterWindow = 0.31
 export const tigerWindup = 0.85
 const radius = 0.52
+export const overdriveSpeed = 0.24
+export const focusSpeed = 0.34
+
+// Time spent in Overdrive takes precedence over the shorter counter focus.
+// Account for either buff expiring before the bolt would reach the player.
+export function playerTime(eta: number, overdrive: number, focus: number) {
+  const slowed = Math.min(overdrive, eta / overdriveSpeed)
+  const remaining = Math.max(0, eta - slowed * overdriveSpeed)
+  const focused = Math.min(Math.max(0, focus - slowed), remaining / focusSpeed)
+  return slowed + focused + Math.max(0, remaining - focused * focusSpeed)
+}
+
+// Clockwise relative to straight ahead. A rear threat points down.
+export function bearing(bolt: Vector3, feet: Vector3, yaw: number) {
+  return Math.atan2(bolt.x - feet.x, feet.z - bolt.z) + yaw
+}
 
 // Intersect the horizontal circle and vertical slab in time. This same
 // interval drives the warning, blink decision and continuous hit test.

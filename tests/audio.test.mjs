@@ -15,7 +15,12 @@ async function setup(name, failScore = false) {
     resume() { this.state = 'running' }
     suspend() { this.state = 'suspended' }
     createDynamicsCompressor() { return { connect() {} } }
-    createGain() { return { gain, connect() {} } }
+    createGain() {
+      return {
+        gain: { ...gain, setTargetAtTime(value) { this.value = value } },
+        connect(bus) { this.bus = bus },
+      }
+    }
     createBuffer() { return { getChannelData: () => [] } }
     decodeAudioData(url) { return { url, duration: 10 } }
     createBiquadFilter() { return { frequency: gain, connect() {} } }
@@ -23,7 +28,7 @@ async function setup(name, failScore = false) {
     createBufferSource() {
       return {
         context: this,
-        connect() {},
+        connect(bus) { this.bus = bus },
         start(time, offset) {
           this.offset = offset
           plays.push(this)
@@ -100,6 +105,29 @@ test('hidden tab, pause and mute prevent late loads from starting voices', async
   prefs.muted = true
   sound.sync()
   assert.ok(plays[0].stopped)
+})
+
+test('dialogue defaults below the previous gain on a separate bus from gunfire', async () => {
+  const { sound, prefs, plays } = await setup('dialogue')
+  await setImmediate()
+  const intro = plays.find(p => !p.loop)
+  assert.equal(intro.bus.gain.value, 0.38)
+  sound.play('shot')
+  const gunfire = plays.find(p => p.frequency).bus.bus
+  assert.notEqual(intro.bus, gunfire)
+  prefs.sfx = 0
+  sound.sync()
+  assert.equal(gunfire.gain.value, 0)
+  assert.equal(intro.bus.gain.value, 0.38)
+  intro.onended()
+  sound.payoff()
+  const cheer = plays.at(-1)
+  assert.equal(cheer.buffer.url, '/payoff.mp3')
+  assert.equal(cheer.bus, intro.bus)
+  prefs.voice = 0
+  sound.sync()
+  assert.ok(cheer.stopped)
+  assert.equal(cheer.bus.gain.value, 0)
 })
 
 test('procedural score waits for a failed load', async () => {

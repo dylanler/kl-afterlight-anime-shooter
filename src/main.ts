@@ -25,7 +25,6 @@ function setMode(state: typeof mode) {
   el('hud').hidden = state === 'menu' || state === 'end'
   el('full').hidden = state !== 'menu'
   el('pause').hidden = state !== 'play'
-  if(state !== 'play') document.querySelector('aside')!.style.removeProperty('transform')
   el('title').inert = state !== 'menu'
 }
 function display(name: string, title: string, content: string, close = true) {
@@ -37,7 +36,7 @@ function display(name: string, title: string, content: string, close = true) {
   if (close) panel.querySelector<HTMLButtonElement>('.close')!.onclick = back
 }
 function back() {
-  if (view === 'end') return
+  if (view === 'end' || view === 'graphics') return
   if (view === 'pause') {
     resume()
     return
@@ -99,7 +98,7 @@ function controls() {
     'Controls',
     `<p>Clear five rooftop waves. Aim for the glowing cores and dodge red plasma.</p>
     ${rows.map(([a, b]) => `<div class="row">${a}<span>${b}</span></div>`).join('')}
-    <p>Balas · Blink when the ring snaps cyan to return plasma, refund the Blink and cut 3 seconds off Overdrive’s cooldown.</p>
+    <p>Balas · The arrow points toward incoming plasma. Blink as the ring turns cyan to reflect, refund the Blink and cut 3 seconds off Overdrive’s cooldown.</p>
     <p>Overdrive slows enemies for 4.8 seconds. Keris Arc clears nearby shots and damages every hostile in reach.</p>
     <p>Harimau Zero · Jump the Kipas fan. Keep moving through three Cakar strikes, then hit the lime core for triple damage.</p>`,
   )
@@ -108,6 +107,7 @@ function settings() {
   const rows = [
     ['music', 'Music'],
     ['sfx', 'Sound effects'],
+    ['voice', 'Dialogue'],
     ['sensitivity', 'Aim sensitivity'],
   ] as const
   display(
@@ -162,10 +162,24 @@ function pause() {
   game?.stop()
   pausePanel()
 }
+function graphicsChanged() {
+  if (mode === 'menu' || mode === 'end') return
+  setMode('pause')
+  if (game?.available) {
+    pausePanel()
+    return
+  }
+  display('graphics', 'Restoring skyline', '<p>Combat is paused while your graphics recover. Resume when the rooftop returns, or reload to restart.</p>', false)
+  buttons([['retry', 'Reload game', 'reload', () => location.reload()]])
+}
 function resume() {
+  if (!game?.available) {
+    graphicsChanged()
+    return
+  }
   panel.close()
   setMode('play')
-  game?.resume()
+  game.resume()
 }
 function finish(won: boolean, stats: number[]) {
   setMode('end')
@@ -196,18 +210,32 @@ async function start() {
   if (starting) return
   starting = true
   panel.close()
+  const launch = el<HTMLButtonElement>('start')
+  launch.disabled = true
+  el('launch').textContent = 'Loading KL…'
+  el('title').inert = true
   try {
     sound.init()
     if (!game) {
       const { Game, ready } = await gameModule
       await ready
-      game = new Game(pause, finish)
+      // Yield for the loading state before initializing WebGL.
+      await new Promise(resolve => setTimeout(resolve, 0))
+      try {
+        game = new Game(pause, finish, graphicsChanged)
+      } catch {
+        await new Promise(resolve => setTimeout(resolve, 450))
+        game = new Game(pause, finish, graphicsChanged)
+      }
     }
-    setMode('play')
-    game.start()
-    if (document.hidden) pause()
+    game.prepareRound()
+    if (!game.available || document.hidden) {
+      setMode('pause')
+      graphicsChanged()
+    } else resume()
   } catch (err) {
     console.error(err)
+    game?.stop()
     setMode('menu')
     display(
       'error',
@@ -215,6 +243,8 @@ async function start() {
       '<p>Unable to start the arena. Check that WebGL 2 and hardware acceleration are available, then try again.</p>',
     )
   } finally {
+    launch.disabled = false
+    el('launch').textContent = 'Start Game'
     starting = false
   }
 }

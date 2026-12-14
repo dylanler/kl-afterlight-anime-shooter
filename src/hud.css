@@ -63,6 +63,11 @@ body[data-mode='pause'] #world {
   font-size: 1.63em;
   letter-spacing: 0.025em;
 }
+#arrivals {
+  font-size: 0.78em;
+  color: #ffcc70;
+  margin-left: 0.22em;
+}
 .score {
   left: 50%;
   top: var(--edge);

@@ -42,16 +42,22 @@ function filament(tint:number, length:number, width:number, twist:number, phase:
 
 // A radial corona and diffraction spikes with a hot centre that rolls
 // into the scene's bloom threshold. The quad faces the camera in both views.
-function flare(tint:number, strength:number) {
+function flare(tint:number, strength:number, hostile = false) {
   const material=new T.ShaderMaterial({
     uniforms:{tint:{value:new T.Color(tint).multiplyScalar(strength)}, time:clock},
-    transparent:true, depthWrite:false, blending:T.AdditiveBlending,
+    defines: hostile ? { HOSTILE: 1 } : {},
+    transparent:true, depthWrite:false, blending:hostile ? T.NormalBlending : T.AdditiveBlending,
     vertexShader:`
       varying vec2 q;
       void main(){
         q=2.*uv-1.;
         vec4 p=modelViewMatrix*vec4(0.,0.,0.,1.);
-        p.xy+=position.xy*vec2(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz));
+        vec2 span=vec2(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz));
+        #ifdef HOSTILE
+          // Keep the head legible at range, even in the wide mobile view.
+          span=max(span,vec2(-.166*p.z/projectionMatrix[1][1]));
+        #endif
+        p.xy+=position.xy*span;
         gl_Position=projectionMatrix*p;
       }`,
     fragmentShader:`
@@ -66,7 +72,19 @@ function flare(tint:number, strength:number) {
         float halo=exp(-6.8*r)+.11*exp(-45.*abs(r-.21));
         float power=(.92+.08*sin(time*35.))*(halo+1.6*star+.42*rays);
         vec3 col=tint*power+vec3(5.,3.6,1.9)*exp(-r*r*530.);
-        gl_FragColor=vec4(col,1.-smoothstep(.7,1.,r));
+        #ifdef HOSTILE
+          // A black keyline cuts through emissive signs. The clipped
+          // diamond and ivory rim stay distinct from circular enemy cores.
+          float d=max(v.x*1.11+v.y*.85,max(v.x*1.25,v.y));
+          float aa=max(fwidth(d)*.55,.006);
+          float alpha=1.-smoothstep(.315-aa,.315+aa,d);
+          vec3 head=mix(vec3(3.2,1.22,.16),vec3(1.6,.009,.03),smoothstep(.04,.15,d));
+          head=mix(head,vec3(1.66,1.12,.48),smoothstep(.145-aa,.145+aa,d));
+          head=mix(head,vec3(.012,.002,.035),smoothstep(.222-aa,.222+aa,d));
+          gl_FragColor=vec4(mix(col,head,alpha),max(alpha,.55*(1.-smoothstep(.28,.72,r))));
+        #else
+          gl_FragColor=vec4(col,1.-smoothstep(.7,1.,r));
+        #endif
       }`,
   })
   return new T.Mesh(new T.PlaneGeometry(),material)
@@ -75,9 +93,9 @@ function flare(tint:number, strength:number) {
 const bolt = new T.Group()
 bolt.add(filament(0xff134b,1.49,.121,0,0,2.3),filament(0xffd088,1.12,.044,0,1,5.1))
 for(let i=0;i<3;i++)bolt.add(filament(i===0?0xff8524:pink,1.32+i*.18,.026,.106,2.094*i,3))
-const corona=flare(0xff0741,2.8)
+const corona=flare(0xff0741,2.8,true)
+corona.renderOrder=2
 corona.scale.setScalar(1.48)
-corona.position.z=-.097
 bolt.add(corona)
 glow(bolt,0xff145b,0,0,-.17,1.38,.57,.69)
 export const makeBolt=()=>bolt.clone()

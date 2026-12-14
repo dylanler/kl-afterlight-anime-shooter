@@ -1,7 +1,9 @@
-const defaults = { music: 52, sfx: 70, sensitivity: 50, shake: true, muted: false }
+const defaults = { music: 52, sfx: 70, voice: 38, sensitivity: 50, shake: true, muted: false }
 export const prefs: typeof defaults = { ...defaults }
 try {
-  Object.assign(prefs, JSON.parse(localStorage.getItem('kl-prefs') || '{}'))
+  const saved = JSON.parse(localStorage.getItem('kl-prefs') || '{}')
+  Object.assign(prefs, saved)
+  if (saved.voice === undefined) prefs.voice = Math.min(defaults.voice, prefs.sfx)
 } catch {}
 type Sound =
   | 'shot'
@@ -75,6 +77,7 @@ class Clip {
 class Synth {
   private ctx?: AudioContext
   private fx!: GainNode
+  private dialogue!: GainNode
   private song!: GainNode
   private noise!: AudioBuffer
   private step = 0
@@ -93,9 +96,11 @@ class Synth {
       const compressor = c.createDynamicsCompressor()
       compressor.connect(c.destination)
       this.fx = c.createGain()
+      this.dialogue = c.createGain()
       this.song = c.createGain()
       this.song.gain.value = 0
       this.fx.connect(compressor)
+      this.dialogue.connect(compressor)
       this.song.connect(compressor)
       this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate)
       const a = this.noise.getChannelData(0)
@@ -123,13 +128,13 @@ class Synth {
     this.intro.reset()
     this.cheer.reset()
     this.rewarded = false
-    this.voices = prefs.muted || !prefs.sfx ? [] : [this.intro]
+    this.voices = prefs.muted || !prefs.voice ? [] : [this.intro]
     this.step = 0
   }
   payoff() {
     if (this.rewarded || !this.playing) return
     this.rewarded = true
-    if (!prefs.muted && prefs.sfx && !document.hidden) {
+    if (!prefs.muted && prefs.voice && !document.hidden) {
       this.voices.push(this.cheer)
       this.sync()
     }
@@ -142,14 +147,15 @@ class Synth {
     const muted = prefs.muted || document.hidden
     const active = this.playing && !muted
     this.voices = this.voices.filter(clip => !clip.finished && !clip.failed)
-    if (!active || !prefs.sfx) {
+    if (!active || !prefs.voice) {
       this.voices[0]?.pause()
-      if (prefs.muted || !prefs.sfx) this.voices = []
-    } else this.voices[0]?.play(this.ctx, this.fx, false, () => this.sync())
+      if (prefs.muted || !prefs.voice) this.voices = []
+    } else this.voices[0]?.play(this.ctx, this.dialogue, false, () => this.sync())
     if (active && prefs.music) this.score.play(this.ctx, this.song, true, () => this.sync())
     else this.score.pause()
-    const musicGain = (this.score.failed ? 1 : 0.38) * (this.voices.length ? 0.52 : 1)
+    const musicGain = (this.score.failed ? 1 : 0.38) * (this.voices.length ? 0.78 : 1)
     this.fx.gain.setTargetAtTime(muted ? 0 : prefs.sfx / 100, this.ctx.currentTime, 0.013)
+    this.dialogue.gain.setTargetAtTime(muted ? 0 : prefs.voice / 100, this.ctx.currentTime, 0.013)
     this.song.gain.setTargetAtTime(
       active ? prefs.music / 100 * musicGain : 0,
       this.ctx.currentTime,
