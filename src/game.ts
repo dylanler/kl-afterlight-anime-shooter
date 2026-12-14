@@ -8,6 +8,7 @@ import { sound, prefs } from './audio'
 import { makeBolt } from './plasma'
 import { Framing, signSafeZone } from './framing'
 import { Effects } from './effects'
+import { BufferedAction, counterWindow, coverTime, exposedCore, impact, tigerAttack, tigerWindup, warning } from './combat'
 
 // The 3D signs are painted once, so ensure the fonts are ready before launch.
 export const ready = Promise.all([
@@ -28,16 +29,40 @@ export interface Foe {
   phase: number
   shade: T.Mesh
   charge: T.Sprite
+  beat: number
+  enraged: boolean
 }
-type Projectile = { obj: T.Group; velocity: T.Vector3; damage: number }
+type Projectile = {
+  obj: T.Group
+  velocity: T.Vector3
+  damage: number
+  owner: Foe
+  blockedAt: number
+}
 const $ = (id: string) => document.getElementById(id)!
 const up = new V(0, 1, 0)
-const waves: Kind[][] = [
-  ['drone', 'drone', 'drone', 'drone'],
-  ['sentinel', 'drone', 'drone', 'sentinel', 'drone'],
-  ['drone', 'sentinel', 'drone', 'sentinel', 'drone', 'drone'],
-  ['sentinel', 'sentinel', 'drone', 'drone', 'sentinel', 'drone', 'sentinel'],
-  ['boss', 'drone', 'drone', 'sentinel', 'sentinel'],
+// Alternate the approach side, then bring in flankers after the first
+// group's opening shots. Harimau has the rooftop to itself at first.
+type Entrance = [kind: Kind, preferredPad: number, delay?: number]
+const waves: Entrance[][] = [
+  [['drone', 0], ['drone', 1], ['drone', 2], ['drone', 3]],
+  [
+    ['sentinel', 2], ['drone', 0], ['drone', 5],
+    ['sentinel', 1, 1.95], ['drone', 4, 1.95],
+  ],
+  [
+    ['drone', 1], ['sentinel', 3], ['drone', 2],
+    ['sentinel', 4, 1.95], ['drone', 5, 1.95], ['drone', 7, 1.95],
+  ],
+  [
+    ['sentinel', 1], ['sentinel', 2], ['drone', 0],
+    ['drone', 4, 1.95], ['sentinel', 5, 1.95], ['drone', 8, 1.95], ['sentinel', 7, 1.95],
+  ],
+  [
+    ['boss', 0],
+    ['drone', 4, 3], ['drone', 5, 3],
+    ['sentinel', 1, 5.5], ['sentinel', 2, 5.5],
+  ],
 ]
 const pads = [
   [1, -2],
@@ -55,7 +80,7 @@ const pads = [
 const toText = (n: number, count = 2) => String(n).padStart(count, '0')
 const smallScreen = matchMedia('(pointer:coarse)').matches
 const gravity = 21
-const spawnHP = { drone: 64, sentinel: 125, boss: 1520 }
+const spawnHP = { drone: 64, sentinel: 125, boss: 2100 }
 const cover = obstacles.map(
   (o) => new T.Box3(new V(o.x - o.w / 2, 0, o.z - o.d / 2), new V(o.x + o.w / 2, o.h, o.z + o.d / 2)),
 )
@@ -96,6 +121,12 @@ export class Game {
   private jumps = 0
   private dash = 0
   private dashVector = new V()
+  private blinkInput = new BufferedAction()
+  private jumpInput = new BufferedAction()
+  private incoming?: Projectile
+  private eta = Infinity
+  private focus = 0
+  private counters = 0
   private energy = 2
   private slow = 0
   private q = 0
@@ -154,8 +185,12 @@ export class Game {
     this.points = this.wave = this.kills = this.bestChain = 0
     this.hp = 100
     this.energy = 2
+    this.focus = this.counters = 0
+    this.incoming = undefined
+    this.eta = Infinity
     this.pitch = -0.085
     this.fx.clear()
+    sound.round()
     this.spawn()
     this.resume()
   }
@@ -169,19 +204,25 @@ export class Game {
   stop() {
     cancelAnimationFrame(this.raf)
     this.input.stop()
+    this.blinkInput.clear()
+    this.jumpInput.clear()
     sound.combat(false)
   }
   private complete(won: boolean) {
     this.stop()
     sound.play(won ? 'wave' : 'end')
-    this.finish(won, [this.points, this.wave, this.kills, this.bestChain])
+    this.finish(won, [this.points, this.wave, this.kills, this.bestChain, this.counters])
   }
   private spawn() {
     this.wave++
     this.next = 0
     const pos = this.arya.root.position
-    const options = pads.filter(([x, z]) => Math.hypot(pos.x - x, pos.z - z) > 6)
-    waves[this.wave - 1].forEach((kind, i) => {
+    const wave = waves[this.wave - 1]
+    const order = wave.map(([, pad]) => pad)
+    const options = [...new Set([...order, ...pads.keys()])]
+      .map(i => pads[i])
+      .filter(([x, z]) => Math.hypot(pos.x - x, pos.z - z) > 6)
+    wave.forEach(([kind, , delay = 0], i) => {
       const obj = this.prototypes[kind].clone()
       const [x, z] = options[i % options.length]
       obj.position.set(x, 11, z)
@@ -189,21 +230,23 @@ export class Game {
       const shade = shadow(this.scene, x, z, kind === 'boss' ? 5 : 2.1, kind === 'boss' ? 3 : 1.2)
       const charge = glow(obj, 0xff571a, 0, 0, 0.598, 1.8)
       charge.visible = false
-      const hp = spawnHP[kind],
-        drop = 0.53 + i * 0.138
+      const hp = spawnHP[kind]
+      const drop = 0.53 + i * 0.138 + delay
       this.foes.push({
         obj,
         kind,
         hp,
         maxHp: hp,
         drop,
-        cd: 2.35 - 0.2 * this.wave + i * 0.49,
+        cd: 2.35 - 0.2 * this.wave + (i % 3) * 0.49,
         shade,
         phase: i * 2.17,
         charge,
+        beat: 0,
+        enraged: false,
       })
     })
-    this.fx.message(this.wave === 5 ? 'BOSS  //  HARIMAU ZERO' : 'WAVE  ' + toText(this.wave))
+    this.fx.message(this.wave === 5 ? 'HARIMAU ZERO' : 'WAVE  ' + toText(this.wave))
     sound.play('wave')
   }
   private removeFoe(e: Foe) {
@@ -240,17 +283,18 @@ export class Game {
     this.q = Math.max(0, this.q - dt)
     this.e = Math.max(0, this.e - dt)
     this.slow = Math.max(0, this.slow - dt)
+    this.focus = Math.max(0, this.focus - dt)
     this.invincible = Math.max(0, this.invincible - dt)
     this.chain = Math.max(0, this.chain - dt)
     if (!this.chain) this.combo = 0
     this.shake = Math.max(0, this.shake - dt * 0.31)
     const shoot = this.input.firing || this.input.actions.has('Fire')
     this.updatePlayer(dt)
-    const worldTime = dt * (this.slow > 0 ? 0.24 : 1)
-    this.moveFoes(worldTime)
+    const worldTime = dt * (this.slow > 0 ? 0.24 : this.focus > 0 ? 0.34 : 1)
+    this.moveFoes(worldTime, dt)
     this.moveBolts(worldTime)
     if (shoot && this.fire <= 0) this.shoot()
-    if (!this.foes.length && !this.next) {
+    if (!this.foes.length && !this.next && this.hp > 0) {
       this.next = 2.65
       if (this.wave < 5) {
         this.hp = Math.min(100, this.hp + 22)
@@ -260,6 +304,7 @@ export class Game {
       this.bolts.forEach((b) => this.scene.remove(b.obj))
       this.bolts = []
     }
+    this.trackThreat()
     this.render(elapsed)
     if (this.hp <= 0) {
       this.complete(false)
@@ -292,15 +337,19 @@ export class Game {
     ).clampLength(0, 1)
     const dir = local.clone().applyAxisAngle(up, this.yaw)
     this.energy = Math.min(2, this.energy + dt * 0.55)
-    if ((a.has('ShiftLeft') || a.has('ShiftRight')) && this.energy >= 1 && this.dash <= 0) {
+    const blink = a.has('ShiftLeft') || a.has('ShiftRight')
+    if (this.blinkInput.take(blink, this.energy >= 1 && this.dash <= 0, dt)) {
       this.energy--
       this.dash = 0.168
-      this.invincible = 0.29
+      this.invincible = Math.max(this.invincible, 0.29)
       this.dashVector.copy(dir.lengthSq() ? dir.normalize() : new V(0, 0, -1).applyAxisAngle(up, this.yaw))
-      sound.play('dash')
-      this.fx.sparks(pos, lime, 10)
+      if (this.incoming && this.eta <= counterWindow) this.counter(this.incoming)
+      else {
+        sound.play('dash')
+        this.fx.sparks(pos, lime, 10)
+      }
     }
-    if (a.has('Space') && this.jumps < 2) {
+    if (this.jumpInput.take(a.has('Space'), this.jumps < 2, dt)) {
       this.vy = this.jumps === 0 ? 9.26 : 8.85
       this.jumps++
       this.fx.shock(pos, 1.27)
@@ -315,13 +364,13 @@ export class Game {
     }
     if (a.has('KeyE') && this.e <= 0) {
       this.e = 5
-      this.invincible = 0.36
+      this.invincible = Math.max(this.invincible, 0.36)
       this.shake = 0.049
       sound.play('arc')
       this.fx.shock(pos, 8, true)
       this.fx.sparks(pos, cyan, 26)
       for (const foe of this.foes.slice())
-        if (foe.obj.position.distanceTo(pos) < 8.15) this.hit(foe, 145, false)
+        if (foe.drop <= 0.25 && foe.obj.position.distanceTo(pos) < 8.15) this.hit(foe, 145, false)
       this.bolts = this.bolts.filter((b) => {
         if (b.obj.position.distanceTo(pos) > 8) return true
         this.scene.remove(b.obj)
@@ -354,7 +403,7 @@ export class Game {
     const pitch=this.framing.aim(this.camera,pos,this.yaw,this.pitch,prefs.shake?this.shake:0)
     this.arya.pose(dt,this.time,local,floor,pitch,this.fire*9,this.dash>0,this.fx.hurt)
   }
-  private moveFoes(dt: number) {
+  private moveFoes(dt: number, entranceTime: number) {
     const pos = this.arya.root.position
     for (const e of this.foes) {
       const p = e.obj.position
@@ -367,8 +416,13 @@ export class Game {
       e.phase += dt
       const level = boss ? 3.25 : walker ? 1.547 : 2.04
       if (e.drop > 0) {
-        e.drop -= dt
-        p.y = level + Math.min(e.drop ** 2 * 42, 11)
+        // Keep the entrance beats moving even during Overdrive so landing
+        // enemies can be caught in its remaining duration.
+        e.drop -= entranceTime
+        e.obj.visible = e.drop < 0.54
+        e.shade.visible = e.drop < 0.9
+        if (e.drop < 0.75 && e.drop + entranceTime >= 0.75) this.fx.landing(e.shade.position)
+        p.y = level + Math.min(Math.max(0, e.drop) ** 2 * 42, 11)
         if (e.drop <= 0) this.fx.sparks(e.shade.position, pink, 6)
         continue
       }
@@ -379,7 +433,7 @@ export class Game {
       const v = delta.clone().multiplyScalar(approach)
       v.add(new V(delta.z, 0, -delta.x).multiplyScalar(side * (walker ? 0.31 : 0.77)))
       for (const other of this.foes) {
-        if (other === e) continue
+        if (other === e || other.drop > 0) continue
         const repel = p.clone().sub(other.obj.position)
         repel.y = 0
         const radius = boss || other.kind === 'boss' ? 4.5 : 2.2
@@ -398,9 +452,19 @@ export class Game {
         e.obj.getObjectByName('right')!.rotation.x = swing
         e.obj.getObjectByName('left')!.rotation.x = -swing
       } else e.obj.rotation.z = side * (boss ? 0.037 : 0.115)
-      if (boss) e.obj.getObjectByName('crown')!.rotation.z = e.phase * 0.74
+      const attack = boss ? tigerAttack(e.beat, e.enraged) : undefined
+      if (attack) {
+        const crown = e.obj.getObjectByName('crown')!
+        const windup = clamp(1 - e.cd / tigerWindup, 0, 1)
+        crown.rotation.z += dt * (attack.name === 'CAKAR' ? -1 : 1) * (0.74 + windup * 4)
+        crown.scale.setScalar(1 + windup * (attack.name === 'CAKAR' ? -0.22 : 0.27))
+        const gape = (e.enraged ? 0.23 : 0.02) + windup ** 2 * 0.55
+        e.obj.getObjectByName('jawR')!.rotation.z = gape
+        e.obj.getObjectByName('jawL')!.rotation.z = -gape
+        if (e.cd > tigerWindup && e.cd - dt <= tigerWindup) sound.play('roar')
+      }
       e.cd -= dt
-      e.charge.visible = e.cd < 0.5
+      e.charge.visible = e.cd < (boss ? tigerWindup : 0.5)
       if (e.charge.visible) e.charge.scale.setScalar(1.21 + Math.abs(Math.sin(e.phase * 19)))
       if (e.cd <= 0) {
         const origin = p.clone().add(new V(0, 0, e.obj.scale.x * 0.58).applyQuaternion(e.obj.quaternion))
@@ -409,29 +473,93 @@ export class Game {
           .add(new V(0, 1.095, 0))
           .sub(origin)
           .normalize()
-        const count = boss ? (e.hp < e.maxHp / 2 ? 3 : 2) : 0
+        const count = attack?.wings ?? 0
         for (let j = -count; j <= count; j++) {
           const velocity = aim
             .clone()
-            .applyAxisAngle(up, j * 0.161)
-            .multiplyScalar(boss ? 10.2 : walker ? 9 : 7.77)
+            .applyAxisAngle(up, j * (attack?.spread ?? 0))
+            .multiplyScalar(attack?.speed ?? (walker ? 9 : 7.77))
           const obj = makeBolt()
           obj.position.copy(origin)
           obj.lookAt(origin.clone().add(velocity))
           this.scene.add(obj)
-          this.bolts.push({ obj, velocity, damage: boss ? 13 : walker ? 11 : 8 })
+          this.bolts.push({
+            obj, velocity, damage: boss ? 13 : walker ? 11 : 8,
+            owner: e, blockedAt: coverTime(origin, velocity, cover),
+          })
         }
         sound.play('enemy')
-        e.cd = (boss ? 1.23 : walker ? 2.14 : 2.875) + Math.random() * 0.63
+        e.beat++
+        e.cd = attack?.cooldown ?? (walker ? 2.14 : 2.875) + 0.31 * (1 + Math.sin(e.phase + e.beat))
+        e.charge.visible = false
+      }
+      if (boss) {
+        const exposed = exposedCore(e.beat, e.cd)
+        e.charge.material.color.setHex(exposed ? lime : 0xff571a)
+        if (exposed) {
+          e.charge.visible = true
+          e.charge.scale.setScalar(1.3 + Math.sin(e.phase * 12) * 0.18)
+        }
       }
     }
+  }
+  // Sample after movement. A press on the next frame resolves against the
+  // exact bolt the player saw, even if the next frame arrives late.
+  private trackThreat() {
+    const previous = this.incoming
+    const wasReady = this.eta <= counterWindow
+    this.eta = Infinity
+    this.incoming = undefined
+    if (this.dash > 0) return
+    for (const bolt of this.bolts) {
+      const eta = impact(bolt.obj.position, bolt.velocity, this.arya.root.position)
+      if (eta <= warning && eta < this.eta && eta < bolt.blockedAt) {
+        this.eta = eta
+        this.incoming = bolt
+      }
+    }
+    if (this.energy >= 1 && this.eta <= counterWindow && (!wasReady || previous !== this.incoming)) {
+      sound.play('timing')
+    }
+  }
+  private counter(bolt: Projectile) {
+    this.bolts.splice(this.bolts.indexOf(bolt), 1)
+    this.scene.remove(bolt.obj)
+    this.counters++
+    this.energy = Math.min(2, this.energy + 1)
+    this.q = Math.max(0, this.q - 3)
+    this.focus = 0.68
+    const origin = bolt.obj.position
+    this.fx.balas(origin)
+    // A bolt outlives its emitter. Redirect it to the closest active core
+    // if Arya already took out the source.
+    let target = bolt.owner
+    if (target.hp <= 0) {
+      let nearest = Infinity
+      for (const foe of this.foes) {
+        const distance = foe.obj.position.distanceToSquared(origin)
+        if (foe.drop <= 0 && distance < nearest) {
+          target = foe
+          nearest = distance
+        }
+      }
+    }
+    if (target.hp > 0) {
+      this.fx.tracer(origin, target.obj.position)
+      this.hit(target, target.kind === 'boss' ? 230 : 92, true)
+    }
+    this.hitStop = Math.max(this.hitStop, 0.081)
+    sound.play('balas')
+    sound.payoff()
   }
   private moveBolts(dt: number) {
     const pos = this.arya.root.position
     this.bolts = this.bolts.filter((b) => {
       const p = b.obj.position
-      p.addScaledVector(b.velocity, dt)
-      const contact = Math.hypot(p.x - pos.x, p.z - pos.z) < 0.52 && p.y > pos.y - 0.07 && p.y < pos.y + 2.23
+      const eta = impact(p, b.velocity, pos)
+      const contact = eta <= dt && eta < b.blockedAt
+      p.addScaledVector(b.velocity, Math.min(dt, eta, b.blockedAt))
+      b.blockedAt -= dt
       if (contact && this.invincible <= 0) {
         this.hp = Math.max(0, this.hp - b.damage)
         this.invincible = 0.65
@@ -446,7 +574,7 @@ export class Game {
         Math.abs(p.z) > Z ||
         p.y < 0 ||
         p.y > 16 ||
-        cover.some((c) => c.containsPoint(p))
+        b.blockedAt <= 0
       ) {
         this.scene.remove(b.obj)
         this.fx.sparks(p, pink, contact?10:6)
@@ -465,6 +593,7 @@ export class Game {
       if (ray.intersectBox(box, contact)) nearest = Math.min(nearest, contact.distanceTo(ray.origin))
     if (ray.direction.y < 0) nearest = Math.min(nearest, -ray.origin.y / ray.direction.y)
     for (const e of this.foes) {
+      if (e.drop > 0.25) continue
       const p = e.obj.position,
         s = e.obj.scale.x
       const dist = ray.origin.distanceTo(p)
@@ -486,11 +615,24 @@ export class Game {
     this.fire = this.slow ? 0.065 : 0.107
     this.shake = Math.max(0.021, this.shake)
     sound.play('shot')
-    if (target) this.hit(target, crit ? 46 : 23, crit)
+    if (target) {
+      const exposed = target.kind === 'boss' && exposedCore(target.beat, target.cd)
+      const multiplier = crit ? (exposed ? 3 : 2) : 1
+      this.hit(target, 23 * multiplier, crit)
+    }
   }
   private hit(foe: Foe, damage: number, crit: boolean) {
     this.fx.number(foe.obj.position, damage, crit)
     foe.hp -= damage
+    if (foe.kind === 'boss' && !foe.enraged && foe.hp > 0 && foe.hp <= foe.maxHp / 2) {
+      foe.enraged = true
+      foe.beat = 1
+      foe.cd = 1.1
+      this.fx.shock(foe.obj.position, 5)
+      this.fx.sparks(foe.obj.position, 0xffb947, 26)
+      this.fx.message('HARIMAU  //  AMUK', 1.05)
+      this.hitStop = 0.09
+    }
     this.combo++
     this.chain = 3.5
     this.bestChain = Math.max(this.combo, this.bestChain)
@@ -504,6 +646,7 @@ export class Game {
       this.hitStop = foe.kind === 'boss' ? 0.121 : 0.046
       this.fx.flash = foe.kind === 'boss' ? 0.2 : 0.051
       this.kills++
+      if (this.kills === 2) sound.payoff()
       this.foes.splice(this.foes.indexOf(foe), 1)
       this.removeFoe(foe)
       sound.play('ko')
@@ -523,6 +666,7 @@ export class Game {
     }
     lamp.intensity=nearest<Infinity?3.2:0
     this.fx.draw(dt, this.time, this.camera, this.foes, this.dash > 0, this.slow > 0, this.framing.reticle)
+    this.fx.threat(this.eta, this.energy >= 1, this.counters === 0, this.framing.reticle)
     const bar = (id: string, f: number) =>
       (($(id).firstElementChild as HTMLElement).style.transform = 'scaleX(' + f + ')')
     const label = (id: string, val: string | number) => {
@@ -532,6 +676,7 @@ export class Game {
     label('count', toText(this.foes.length))
     label('points', toText(this.points, 6))
     label('hp', this.hp)
+    $('hint').hidden = this.wave !== 1 || this.time > 3.15 || this.next > 0 || this.counters > 0
     label(
       'rank',
       this.combo >= 30
@@ -553,7 +698,14 @@ export class Game {
     meter.style.transform = 'scaleX(' + this.chain / 3.5 + ')'
     const boss = this.foes.find((e) => e.kind === 'boss')
     $('boss').hidden = !boss
-    if (boss) $('boss').querySelector('b')!.style.transform = 'scaleX(' + boss.hp / boss.maxHp + ')'
+    if (boss) {
+      $('boss').querySelector('b')!.style.transform = 'scaleX(' + boss.hp / boss.maxHp + ')'
+      $('boss').classList.toggle('enraged', boss.enraged)
+      const exposed = exposedCore(boss.beat, boss.cd)
+      $('pattern').classList.toggle('open', exposed)
+      const attack = boss.charge.visible ? tigerAttack(boss.beat, boss.enraged).name : ''
+      label('pattern', exposed ? 'CORE ×3' : attack)
+    }
     $('power').hidden = this.slow <= 0
     $('power').querySelector('b')!.textContent = this.slow.toFixed(1)
     const ability = (id: string, t: number) => {
@@ -565,6 +717,6 @@ export class Game {
     this.look.followSun(this.arya.root.position)
     this.updateArena(this.time, this.camera, this.renderer, this.arya.root.position)
     this.dock(this.camera)
-    this.look.render()
+    this.look.render(this.focus)
   }
 }

@@ -4,6 +4,7 @@ import { leg } from './legs'
 import { ribbon } from './scarf'
 import {
   Form,
+  V,
   wind,
   group,
   PI,
@@ -278,6 +279,22 @@ export function mecha(kind: Kind) {
   glow(obj, pink, 0, 0, 0.563, 1.12, 0.87)
   glow(obj, pink, 0, 0, 0.56, 1.69, 0.111)
   if (boss) {
+    // Two hinged cheek plates unfold into fangs as the core charges.
+    for (const side of [-1, 1]) {
+      const jaw = group(obj, side * 0.28, -0.12, 0.56)
+      jaw.name = side > 0 ? 'jawR' : 'jawL'
+      const plate = new Form('alloy')
+        .box(armor, side * 0.095, -0.055, 0, 0.32, 0.28, 0.16, 0.016, side * 0.34)
+        .box(ink, 0, -0.19, 0, 0.142, 0.22, 0.14, 0.012, side * 0.19)
+        .shape(new T.ConeGeometry(1, 1, 5), snow, new V(side * 0.036, -0.425, 0),
+          new V(0.101, 0.54, 0.079), new T.Euler(0, 0, PI + side * 0.08), 0.012)
+        .neon(pink, side * 0.09, -0.01, 0.086, 0.31, 0.04, 0.02, side * 0.34)
+      for (let j = 0; j < 3; j++) {
+        plate.box(ink, side * (0.03 + j * 0.08), -0.094 + j * 0.024, 0.085,
+          0.037, 0.12, 0.016, 0, side * 0.54)
+      }
+      plate.build(jaw)
+    }
     const crown = group(obj, 0, 0.223, -0.492)
     for (const r of [1.08, 1.175]) crown.add(new T.Mesh(new T.TorusGeometry(r, 0.013, 5, 64), flat(pink)))
     for (let i = 0; i < 10; i++) {

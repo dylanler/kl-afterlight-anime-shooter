@@ -15,6 +15,7 @@ for (let n = 0; n < 33; n++) {
 
 const panel = el<HTMLDialogElement>('panel')
 let game: Game | undefined
+let starting = false
 let mode: 'menu' | 'play' | 'pause' | 'end' = 'menu'
 let view = ''
 const gameModule = import('./game')
@@ -98,7 +99,9 @@ function controls() {
     'Controls',
     `<p>Clear five rooftop waves. Aim for the glowing cores and dodge red plasma.</p>
     ${rows.map(([a, b]) => `<div class="row">${a}<span>${b}</span></div>`).join('')}
-    <p>Overdrive slows enemies for 4.8 seconds. Keris Arc clears nearby shots and damages every hostile in reach.</p>`,
+    <p>Balas · Blink when the ring snaps cyan to return plasma, refund the Blink and cut 3 seconds off Overdrive’s cooldown.</p>
+    <p>Overdrive slows enemies for 4.8 seconds. Keris Arc clears nearby shots and damages every hostile in reach.</p>
+    <p>Harimau Zero · Jump the Kipas fan. Keep moving through three Cakar strikes, then hit the lime core for triple damage.</p>`,
   )
 }
 function settings() {
@@ -180,7 +183,7 @@ function finish(won: boolean, stats: number[]) {
     <div class="result-score"><span>Score</span><b>${String(stats[0]).padStart(6,'0')}</b>
       <small>High score &nbsp; ${String(best).padStart(6,'0')}</small>
     </div>
-    <div class="result-stats">${['Wave', 'Hostiles down', 'Best combo']
+    <div class="result-stats">${['Wave', 'Kills', 'Best combo', 'Balas']
       .map((label,i)=>`<div>${label}<b>${stats[i+1]}${i===0?' / 5':''}</b></div>`).join('')}</div>`,
     false,
   )
@@ -190,9 +193,11 @@ function finish(won: boolean, stats: number[]) {
   ])
 }
 async function start() {
-  sound.init()
+  if (starting) return
+  starting = true
   panel.close()
   try {
+    sound.init()
     if (!game) {
       const { Game, ready } = await gameModule
       await ready
@@ -200,6 +205,7 @@ async function start() {
     }
     setMode('play')
     game.start()
+    if (document.hidden) pause()
   } catch (err) {
     console.error(err)
     setMode('menu')
@@ -208,6 +214,8 @@ async function start() {
       'Launch failed',
       '<p>Unable to start the arena. Check that WebGL 2 and hardware acceleration are available, then try again.</p>',
     )
+  } finally {
+    starting = false
   }
 }
 function soundIcon() {

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { V, PI, clamp, flat, group, lime, cyan, pink } from './graphics'
 import { tracer, burst, pulse } from './plasma'
 import type { Foe } from './game'
+import { drawTiming, drawCutIn } from './balas'
 
 const $ = (id: string) => document.getElementById(id)!
 const ringShape = new T.TorusGeometry(1, 0.012, 5, 80)
@@ -30,6 +31,8 @@ export class Effects {
   private canvas = $('effects') as HTMLCanvasElement
   private c = this.canvas.getContext('2d')!
   private bannerTime = 0
+  private portrait = document.querySelector<HTMLImageElement>('.status img')!
+  private cutIn = 0
   hit = 0
   hurt = 0
   flash = 0
@@ -51,7 +54,7 @@ export class Effects {
     this.flashLight.intensity=this.incoming.intensity=0
     this.fx = []
     this.damage = []
-    this.hurt = this.flash = this.hit = this.bannerTime = 0
+    this.hurt = this.flash = this.hit = this.bannerTime = this.cutIn = 0
   }
   message(text: string, time = 1.65) {
     $('banner').innerText = text
@@ -60,6 +63,29 @@ export class Effects {
   private add(obj: T.Object3D, duration: number, animate?: Effect['animate']) {
     this.layer.add(obj)
     this.fx.push({ obj, duration, age: 0, animate })
+  }
+  landing(p: T.Vector3) {
+    const ring = new T.Mesh(ringShape, colors.get(pink))
+    ring.position.copy(p)
+    ring.rotation.x = PI / 2
+    this.add(ring, 0.75, u => ring.scale.setScalar(1.65 - u))
+  }
+  balas(origin: T.Vector3) {
+    this.cutIn = 0.8
+    this.sparks(origin, cyan, 18)
+    for (const side of [-1, 1]) {
+      const slash = new T.Mesh(ringShape, colors.get(side > 0 ? cyan : 0xffffff))
+      slash.position.copy(origin)
+      slash.rotation.set(PI * 0.38, side * 0.55, 0)
+      this.add(slash, 0.34, u => {
+        slash.scale.set(4 * (1 - (1 - u) ** 3), 1.45 * u, 1 - u)
+        slash.rotation.y = side * (0.55 + u * 0.32)
+      })
+    }
+  }
+  threat(eta: number, charged: boolean, teach: boolean, aim: number) {
+    if (this.cutIn > 0) drawCutIn(this.c, this.portrait, 1 - this.cutIn / 0.8)
+    drawTiming(this.c, eta, charged, teach, aim)
   }
   tracer(a: T.Vector3, b: T.Vector3) {
     const beam=tracer(a,b)
@@ -123,8 +149,9 @@ export class Effects {
         this.fx.splice(i, 1)
       } else f.animate?.(f.age / f.duration, dt)
     }
-    this.bannerTime = Math.max(0, this.bannerTime - dt)
-    $('banner').style.opacity = String(Math.min(1, this.bannerTime * 4))
+    this.cutIn = Math.max(0, this.cutIn - dt)
+    if (!this.cutIn) this.bannerTime = Math.max(0, this.bannerTime - dt)
+    $('banner').style.opacity = String(this.cutIn ? 0 : Math.min(1, this.bannerTime * 4))
     this.hit = Math.max(0, this.hit - dt)
     this.hurt = Math.max(0, this.hurt - dt)
     this.flash = Math.max(0, this.flash - dt)

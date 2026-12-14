@@ -17,6 +17,61 @@ type Sound =
   | 'wave'
   | 'end'
   | 'enemy'
+  | 'timing'
+  | 'balas'
+  | 'roar'
+
+// Decode on the gesture-unlocked context. A late response only populates
+// the cache. Current round, visibility and mute state decide what may play.
+class Clip {
+  private buffer?: AudioBuffer
+  private source?: AudioBufferSourceNode
+  private offset = 0
+  private startedAt = 0
+  failed = false
+  finished = false
+
+  async load(ctx: AudioContext, url: string) {
+    try {
+      const res = await fetch(url)
+      if (!res.ok) throw new Error('Missing audio')
+      this.buffer = await ctx.decodeAudioData(await res.arrayBuffer())
+    } catch {
+      this.failed = true
+    }
+  }
+  play(ctx: AudioContext, bus: GainNode, loop: boolean, ended: () => void) {
+    if (this.source || !this.buffer || this.finished) return
+    const source = ctx.createBufferSource()
+    this.source = source
+    source.buffer = this.buffer
+    source.loop = loop
+    source.connect(bus)
+    source.onended = () => {
+      if (this.source !== source) return
+      this.source = undefined
+      this.finished = true
+      ended()
+    }
+    this.startedAt = ctx.currentTime
+    source.start(0, this.offset)
+  }
+  pause() {
+    const source = this.source
+    if (!source) return
+    this.offset += source.context.currentTime - this.startedAt
+    if (source.loop) this.offset %= source.buffer!.duration
+    else if (this.offset >= source.buffer!.duration) this.finished = true
+    this.source = undefined
+    source.stop()
+  }
+  reset() {
+    this.pause()
+    this.offset = 0
+    this.finished = false
+  }
+}
+
 class Synth {
   private ctx?: AudioContext
   private fx!: GainNode
@@ -25,6 +80,12 @@ class Synth {
   private step = 0
   private next = 0
   private playing = false
+  private loaded = false
+  private score = new Clip()
+  private intro = new Clip()
+  private cheer = new Clip()
+  private voices: Clip[] = []
+  private rewarded = false
   init() {
     if (!window.AudioContext) return
     if (!this.ctx) {
@@ -33,6 +94,7 @@ class Synth {
       compressor.connect(c.destination)
       this.fx = c.createGain()
       this.song = c.createGain()
+      this.song.gain.value = 0
       this.fx.connect(compressor)
       this.song.connect(compressor)
       this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate)
@@ -40,17 +102,56 @@ class Synth {
       for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1
       this.sync()
       window.setInterval(() => this.schedule(), 40)
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) void c.suspend()
+        this.sync()
+      })
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume()
+    if (!document.hidden && this.ctx.state !== 'running') void this.ctx.resume()
+  }
+  round() {
+    if (!this.ctx) return
+    if (!this.loaded) {
+      this.loaded = true
+      for (const [clip, url] of [
+        [this.score, '/score.mp3'], [this.intro, '/intro.mp3'], [this.cheer, '/payoff.mp3'],
+      ] as const) {
+        void clip.load(this.ctx, url).then(() => this.sync())
+      }
+    }
+    this.score.reset()
+    this.intro.reset()
+    this.cheer.reset()
+    this.rewarded = false
+    this.voices = prefs.muted || !prefs.sfx ? [] : [this.intro]
+    this.step = 0
+  }
+  payoff() {
+    if (this.rewarded || !this.playing) return
+    this.rewarded = true
+    if (!prefs.muted && prefs.sfx && !document.hidden) {
+      this.voices.push(this.cheer)
+      this.sync()
+    }
   }
   sync() {
     try {
       localStorage.setItem('kl-prefs', JSON.stringify(prefs))
     } catch {}
     if (!this.ctx) return
-    this.fx.gain.setTargetAtTime(prefs.muted ? 0 : prefs.sfx / 100, this.ctx.currentTime, 0.013)
+    const muted = prefs.muted || document.hidden
+    const active = this.playing && !muted
+    this.voices = this.voices.filter(clip => !clip.finished && !clip.failed)
+    if (!active || !prefs.sfx) {
+      this.voices[0]?.pause()
+      if (prefs.muted || !prefs.sfx) this.voices = []
+    } else this.voices[0]?.play(this.ctx, this.fx, false, () => this.sync())
+    if (active && prefs.music) this.score.play(this.ctx, this.song, true, () => this.sync())
+    else this.score.pause()
+    const musicGain = (this.score.failed ? 1 : 0.38) * (this.voices.length ? 0.52 : 1)
+    this.fx.gain.setTargetAtTime(muted ? 0 : prefs.sfx / 100, this.ctx.currentTime, 0.013)
     this.song.gain.setTargetAtTime(
-      prefs.muted || !this.playing ? 0 : prefs.music / 100,
+      active ? prefs.music / 100 * musicGain : 0,
       this.ctx.currentTime,
       0.05,
     )
@@ -58,8 +159,8 @@ class Synth {
   combat(on: boolean) {
     this.playing = on
     if (on && this.ctx) {
+      this.init()
       this.next = this.ctx.currentTime + 0.06
-      this.step = 0
     }
     this.sync()
   }
@@ -120,6 +221,23 @@ class Synth {
       case 'enemy':
         note('square', 420, 92, 0.247, 0.057)
         break
+      case 'timing':
+        note('sine', 1480, 1480, 0.118, 0.17)
+        note('sine', 2217, 2217, 0.092, 0.11, 0.036)
+        break
+      case 'balas':
+        note('noise', 7800, 190, 0.29, 0.42)
+        note('sine', 207, 48, 0.36, 0.53)
+        note('triangle', 554, 1108, 0.17, 0.26)
+        for (const [index, hz] of [1108, 1661, 2217].entries()) {
+          note('sine', hz, hz * 1.003, 0.52, 0.21, 0.045 + index * 0.047)
+        }
+        break
+      case 'roar':
+        note('noise', 155, 1130, 0.73, 0.68)
+        note('sawtooth', 61, 156, 0.56, 0.13)
+        note('triangle', 62, 161, 0.62, 0.27)
+        break
       case 'dash':
         note('noise', 816, 7400, 0.328, 0.57)
         note('triangle', 800, 45, 0.39, 0.26)
@@ -161,7 +279,7 @@ class Synth {
     }
   }
   private schedule() {
-    if (!this.ctx || !this.playing) return
+    if (!this.ctx || !this.playing || !this.score.failed || prefs.muted || document.hidden || !prefs.music) return
     const now = this.ctx.currentTime
     if (this.next < now) this.next = now
     const tick = 60 / 144 / 4

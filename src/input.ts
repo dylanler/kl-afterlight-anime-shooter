@@ -68,7 +68,7 @@ export class Input {
           { jump: 'Space', blink: 'ShiftLeft', overdrive: 'KeyQ', arc: 'KeyE' } as Record<string, string>
         )[id]
         this.actions.add(code)
-        this.keys.add(code)
+        if (id === 'jump') this.keys.add(code)
       }
     })
     document.addEventListener('pointermove', (e) => {

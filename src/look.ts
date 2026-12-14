@@ -118,6 +118,7 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
     uniforms: {
       sceneColor: {value:frame.texture}, sceneDepth: {value:depth},
       bloom: {value:levels.map(l => l.texture)},
+      counter: {value:0},
       intensity: {value: look.bloom.strength},
       exposure: {value: look.exposure}, radius: {value:look.aoRadius},
       planes: {value: new T.Vector2(camera.near, camera.far)},
@@ -128,7 +129,7 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
       varying vec2 tex;
       uniform sampler2D sceneColor, sceneDepth, bloom[5];
       uniform vec2 planes, projection;
-      uniform float exposure, radius, intensity;
+      uniform float exposure, radius, intensity, counter;
       float eyeZ(vec2 at){
         float d = texture2D(sceneDepth, at).r;
         return planes.x*planes.y / mix(planes.y, planes.x, d);
@@ -159,6 +160,18 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
         }
         vec2 v = 2.*tex-1.;
         c *= 1.-.095*smoothstep(.58,1.95,dot(v,v));
+        // Cyan screen-tone at the edges of a counter. Preserve red plasma
+        // and the colours around the player's sight line.
+        if (counter > 0.) {
+          float luma = dot(c,vec3(.2126,.7152,.0722));
+          vec2 cell = fract(mat2(.8,.6,-.6,.8)*gl_FragCoord.xy/6.)-.5;
+          float dotInk = 1.-smoothstep(.22,.4,length(cell));
+          vec3 printColor = mix(vec3(.014,.012,.078),vec3(.25,1.,1.),sqrt(luma));
+          printColor *= 1.-dotInk*.35*(1.-luma);
+          float warm = smoothstep(.15,.58,c.r-max(c.g,c.b));
+          float mask = smoothstep(.1,.85,dot(v,v))*(1.-warm);
+          c = mix(c,printColor,mask*counter);
+        }
         gl_FragColor = vec4(c,1.);
         #include <colorspace_fragment>
       }`,
@@ -176,7 +189,7 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
       sun.position.copy(sun.target.position).addScaledVector(look.sun,42)
       renderer.shadowMap.needsUpdate = true
     },
-    render() {
+    render(focus: number) {
       renderer.setRenderTarget(frame)
       renderer.render(scene,camera)
       let source = frame
@@ -190,6 +203,7 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
         source = level
       }
       const m = camera.projectionMatrix.elements
+      output.uniforms.counter.value = Math.min(1,focus * 2) * 0.86
       output.uniforms.projection.value.set(m[0]*.5,m[5]*.5)
       quad.material = output
       renderer.setRenderTarget(null)

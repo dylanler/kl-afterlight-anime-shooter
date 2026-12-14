@@ -90,6 +90,43 @@ body[data-mode='pause'] #world {
 #boss span {
   color: var(--pink);
 }
+#boss #pattern {
+  background: var(--ink);
+  color: #ffcb76;
+  font-weight: 500;
+}
+#boss #pattern:not(:empty) {
+  padding: 0.08em 0.45em;
+}
+#boss #pattern.open {
+  color: var(--lime);
+}
+#boss.enraged b {
+  background: repeating-linear-gradient(115deg, #ffad41 0 13px, #ff437b 13px 18px);
+}
+#hint {
+  position: absolute;
+  top: 61%;
+  left: 50%;
+  transform: translateX(-50%) skew(-9deg);
+  font-size: clamp(12px, 1.75vh, 20px);
+  letter-spacing: 0.045em;
+  white-space: nowrap;
+  padding: 0.27em 0.8em;
+  background: #0a0919d9;
+  color: #78ffff;
+  border-left: 3px solid currentColor;
+}
+#hint strong {
+  background: #78ffff;
+  margin-right: 0.38em;
+}
+#hud #blink.ready {
+  background: #78ffff;
+  border-color: white;
+  color: var(--ink);
+  box-shadow: 0 0 18px #26f4ff9e;
+}
 #boss .meter {
   margin-top: 0.2em;
   height: 0.55em;
@@ -158,11 +195,18 @@ body[data-mode='pause'] #world {
   );
 }
 #dash {
+  position: relative;
   height: 0.38em;
   margin: 0 0 0.33em;
 }
 #dash b {
-  background: linear-gradient(90deg, #72ffff 49.4%, transparent 49.4% 50.6%, #72ffff 50.6%);
+  background: #72ffff;
+}
+#dash::after {
+  content: '';
+  position: absolute;
+  inset: 0 49.3%;
+  background: var(--ink);
 }
 #combo {
   right: var(--gutter);
@@ -273,7 +317,7 @@ body[data-mode='pause'] #world {
   left: 50%;
   top: 29%;
   transform: translate(-50%, -50%) rotate(-4deg);
-  font: 900 italic clamp(24px, 6vh, 92px)/1 var(--display);
+  font: 900 italic clamp(22px, min(6vh, 8vw), 92px)/1 var(--display);
   color: var(--lime);
   letter-spacing: 0.022em;
   white-space: nowrap;
@@ -398,6 +442,9 @@ body[data-mode='pause'] #world {
   }
 }
 @media (max-width: 520px) and (pointer: coarse) {
+  #hint {
+    top: 55%;
+  }
   #power {
     bottom: 11%;
   }
