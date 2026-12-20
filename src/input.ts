@@ -15,7 +15,13 @@ export class Input {
   constructor(pause: () => void) {
     window.addEventListener('keydown', (e) => {
       if (!this.active || e.repeat) return
-      if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      )
+        return
+      if (e.code === 'Escape') {
         e.preventDefault()
         pause()
         return

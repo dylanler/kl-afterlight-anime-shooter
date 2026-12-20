@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { MOODS, type MoodId, type StudioTuning } from './studio'
 
 // Recreate-AAA's scene-linear render path, tailored to the painted KL sky.
 // Keep these values in linear units. Only the final pass encodes to sRGB.
@@ -122,6 +123,9 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
       counter: {value:0},
       intensity: {value: look.bloom.strength},
       exposure: {value: look.exposure}, radius: {value:look.aoRadius},
+      gradeTint: {value: new T.Vector3(...MOODS.afterlight.gradeTint)},
+      rainMode: {value: 0},
+      uTime: {value: 0},
       planes: {value: new T.Vector2(camera.near, camera.far)},
       projection: {value: new T.Vector2()},
     },
@@ -130,7 +134,9 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
       varying vec2 tex;
       uniform sampler2D sceneColor, sceneDepth, bloom[5];
       uniform vec2 planes, projection;
-      uniform float exposure, radius, intensity, counter;
+      uniform vec3 gradeTint;
+      uniform float exposure, radius, intensity, counter, rainMode, uTime;
+      float rHash(float p){ return fract(sin(p)*43758.5453); }
       float eyeZ(vec2 at){
         float d = texture2D(sceneDepth, at).r;
         return planes.x*planes.y / mix(planes.y, planes.x, d);
@@ -152,7 +158,13 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
         vec3 glow = .33*texture2D(bloom[0],tex).rgb+.54*texture2D(bloom[1],tex).rgb
                   + .66*texture2D(bloom[2],tex).rgb+.58*texture2D(bloom[3],tex).rgb
                   + .39*texture2D(bloom[4],tex).rgb;
-        c = (c + intensity*glow)*exposure;
+        c = (c + intensity*glow)*exposure*gradeTint;
+        if(rainMode > 0.01){
+          float col = floor((tex.x + tex.y * 0.14) * 260.);
+          float drop = fract(tex.y * 3.1 + uTime * (2.6 + 1.5 * rHash(col)) + rHash(col + 7.));
+          float streak = smoothstep(0.91, 1.0, drop) * step(0.56, rHash(col * 1.9));
+          c += rainMode * streak * vec3(0.28, 0.54, 0.78) * 0.28;
+        }
         // A neutral shoulder preserves the painted midtones and neon hues.
         float peak = max(c.r, max(c.g,c.b));
         if(peak>.78){
@@ -178,7 +190,38 @@ export function createLook(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.
       }`,
   })
   const quad = new FullScreenQuad(output)
+  const _cTarget = new T.Color()
+  const _vTarget = new T.Vector3()
+  let activeMood: MoodId = 'afterlight'
   return {
+    applyTuning(tuning: StudioTuning) {
+      activeMood = tuning.mood
+      output.uniforms.exposure.value = tuning.exposure
+      output.uniforms.intensity.value = tuning.bloom
+    },
+    stepMood(dt: number, time: number) {
+      const preset = MOODS[activeMood]
+      const k = Math.min(1, dt * 4.5 || 1)
+      _cTarget.setHex(preset.sunColor)
+      sun.color.lerp(_cTarget, k)
+      sun.intensity = T.MathUtils.lerp(sun.intensity, preset.sunIntensity, k)
+      _cTarget.setHex(preset.fillColor)
+      fill.color.lerp(_cTarget, k)
+      fill.intensity = T.MathUtils.lerp(fill.intensity, preset.fillIntensity, k)
+      _vTarget.set(...preset.gradeTint)
+      output.uniforms.gradeTint.value.lerp(_vTarget, k)
+      output.uniforms.rainMode.value = T.MathUtils.lerp(output.uniforms.rainMode.value, preset.rainMode, k)
+      output.uniforms.uTime.value = time
+    },
+    dispose() {
+      probe.dispose()
+      frame.dispose()
+      depth.dispose()
+      for (const l of levels) l.dispose()
+      blur.dispose()
+      output.dispose()
+      quad.dispose()
+    },
     restore() {
       // Three rebuilds ordinary textures on demand. The filtered reflection
       // probe exists only on the GPU and needs to be painted again.

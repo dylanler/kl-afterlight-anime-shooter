@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { createLook } from './look'
-import { skyReady } from './sky'
-import { arena, obstacles, X, Z } from './arena'
+import { skyReady, skyTintUniform } from './sky'
+import { arena, arenaRelics, obstacles, wetBoostUniform, X, Z } from './arena'
 import { operative, mecha, type Kind } from './models'
 import { V, clamp, glow, shadow, cyan, lime, pink } from './graphics'
 import { Input } from './input'
@@ -9,10 +9,29 @@ import { sound, prefs } from './audio'
 import { makeBolt } from './plasma'
 import { Framing } from './framing'
 import { Effects } from './effects'
+import { MOODS, type EggId, type StudioPerf, type StudioTuning } from './studio'
 import {
   BufferedAction, bearing, counterWindow, coverTime, exposedCore, focusSpeed,
   impact, overdriveSpeed, playerTime, tigerAttack, tigerWindup, warning,
 } from './combat'
+
+const _local = new V()
+const _dir = new V()
+const _delta = new V()
+const _vel = new V()
+const _repel = new V()
+const _side = new V()
+const _ray = new T.Ray()
+const _contact = new V()
+const _core = new V()
+const _legs = new V()
+const _muzzle = new V()
+const _end = new V()
+const _shotOrigin = new V()
+const _shotAim = new V()
+const _vMood = new V()
+const _raycaster = new T.Raycaster()
+const _ndc = new T.Vector2()
 
 // The 3D signs are painted once, so ensure the fonts are ready before launch.
 export const ready = Promise.allSettled([
@@ -156,7 +175,20 @@ export class Game {
   private sampleFrames = 0
   private sampleTime = 0
   private raf = 0
+  private showcaseRaf = 0
+  private showcasing = false
   private restoring = false
+  private fovPunch = 0
+  private punchScale = 1
+  private wetScale = 1
+  private activeMood: StudioTuning['mood'] = 'afterlight'
+  private avgFrameMs = 16.6
+  private perfAccum = 0
+  private currentDpr = 1
+  private overdriveCount = 0
+  private onEgg?: (id: EggId) => void
+  private onPerf?: (perf: StudioPerf) => void
+  private getEggsCount: () => number = () => 0
   get available() {
     return !this.restoring && !this.renderer.getContext().isContextLost()
   }
@@ -164,7 +196,12 @@ export class Game {
     pause: () => void,
     private finish: (won: boolean, stats: number[]) => void,
     graphicsChanged: () => void,
+    hooks?: { onEgg?: (id: EggId) => void; onPerf?: (perf: StudioPerf) => void; getEggsCount?: () => number },
   ) {
+    this.onEgg = hooks?.onEgg
+    this.onPerf = hooks?.onPerf
+    if (hooks?.getEggsCount) this.getEggsCount = hooks.getEggsCount
+    this.renderer.info.autoReset = false
     this.scene.background = new T.Color(0x291654)
     // Finish allocating the drawing buffers before installing global input
     // handlers so a failed launch can retry without duplicate listeners.
@@ -196,21 +233,130 @@ export class Game {
     $('world').append(canvas)
     window.addEventListener('resize', this.resize)
   }
+  applyTuning(tuning: StudioTuning) {
+    this.activeMood = tuning.mood
+    this.punchScale = tuning.punch
+    this.wetScale = tuning.wet
+    this.look.applyTuning(tuning)
+  }
+  celebrateRelic(id: EggId) {
+    if (id === 'jalan-alor-cat') {
+      arenaRelics.catExcited = 1
+      this.fx.sparks(arenaRelics.cat.position, 0xffb947, 16)
+    } else if (id === 'saloma-wau') {
+      arenaRelics.wauBoost = 1
+      this.fx.sparks(this.arya.root.position, cyan, 18)
+    } else if (id === 'teh-tarik-kurang-manis') {
+      this.fx.shock(this.arya.root.position, 5, false)
+    } else if (id === 'balas-master') {
+      this.fx.shock(this.arya.root.position, 6, true)
+    } else if (id === 'harimau-salute') {
+      this.fx.sparks(this.arya.root.position, pink, 20)
+    }
+  }
+  pickRelic(clientX: number, clientY: number): EggId | null {
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    if (!rect.width || !rect.height) return null
+    _ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
+    _raycaster.setFromCamera(_ndc, this.camera)
+    if (_raycaster.intersectObject(arenaRelics.cat, true).length > 0) return 'jalan-alor-cat'
+    if (_raycaster.intersectObject(arenaRelics.wau, true).length > 0) return 'saloma-wau'
+    return null
+  }
+  startShowcase() {
+    if (this.showcasing || !this.available) return
+    this.showcasing = true
+    this.arya.clear()
+    this.arya.root.position.set(1.3, 0, 5.8)
+    this.arya.root.rotation.y = 0.28
+    this.lastFrame = performance.now()
+    this.renderShowcaseFrame(0)
+    this.showcaseRaf = requestAnimationFrame(this.showcaseLoop)
+  }
+  stopShowcase() {
+    this.showcasing = false
+    cancelAnimationFrame(this.showcaseRaf)
+  }
+  private showcaseLoop = (now: number) => {
+    if (!this.showcasing || !this.available) return
+    const delta = (now - this.lastFrame) * 0.001
+    this.lastFrame = now
+    const dt = clamp(delta, 0, 0.05)
+    this.renderShowcaseFrame(dt)
+    this.showcaseRaf = requestAnimationFrame(this.showcaseLoop)
+  }
+  private renderShowcaseFrame(dt: number) {
+    this.time += dt
+    this.stepAtmosphere(dt)
+    const drift = Math.sin(this.time * 0.35)
+    this.arya.pose(dt, this.time, _local.set(0, 0, 0), 0, -0.05, 0, false, 0)
+    const aspect = this.camera.aspect
+    this.camera.fov = (aspect < 0.9 ? 66 : 54) + this.fovPunch
+    this.camera.updateProjectionMatrix()
+    this.camera.position.set(0.35 + drift * 0.45, 1.56 + Math.sin(this.time * 0.7) * 0.05, 9.75)
+    this.camera.rotation.set(-0.045, 0.16 + drift * 0.045, 0, 'YXZ')
+    this.camera.updateMatrixWorld()
+    this.renderer.info.reset()
+    this.look.followSun(this.arya.root.position)
+    this.updateArena(this.time, this.camera, this.renderer, this.arya.root.position)
+    this.look.render(0)
+    this.updatePerf(dt > 0 ? dt : 1 / 60)
+  }
+  private stepAtmosphere(dt: number) {
+    const preset = MOODS[this.activeMood]
+    const k = Math.min(1, dt * 4.2 || 1)
+    this.look.stepMood(dt, this.time)
+    _vMood.set(...preset.skyTint)
+    skyTintUniform.value.lerp(_vMood, k)
+    wetBoostUniform.value = T.MathUtils.lerp(wetBoostUniform.value, preset.wetBoost * this.wetScale, k)
+  }
+  private updatePerf(rawDt: number) {
+    const ms = Math.max(4, Math.min(100, rawDt * 1000))
+    this.avgFrameMs = this.avgFrameMs * 0.92 + ms * 0.08
+    this.perfAccum += rawDt
+    if (this.perfAccum < 0.25 && window.__STUDIO_PERF__) return
+    this.perfAccum = 0
+    const tier: StudioPerf['qualityTier'] = this.quality > 0.9 ? 'ULTRA' : this.quality > 0.74 ? 'HIGH' : 'BALANCED'
+    const perf: StudioPerf = {
+      fps: Math.min(120, Math.round((1000 / Math.max(1, this.avgFrameMs)) * 10) / 10),
+      frameMs: Math.round(this.avgFrameMs * 100) / 100,
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      dpr: Math.round(this.currentDpr * 100) / 100,
+      qualityTier: tier,
+      easterEggsFound: this.getEggsCount(),
+      mood: this.activeMood,
+    }
+    window.__STUDIO_PERF__ = perf
+    this.onPerf?.(perf)
+  }
+  dispose() {
+    this.stop()
+    this.stopShowcase()
+    window.removeEventListener('resize', this.resize)
+    this.look.dispose()
+    this.renderer.dispose()
+  }
   private resize = () => {
     if (!this.available) return
-    const ratio = innerWidth / innerHeight
+    const w = Math.max(1, innerWidth)
+    const h = Math.max(1, innerHeight)
+    const ratio = w / h
     this.camera.aspect = ratio
     this.camera.fov = ratio < 0.9 ? 69 : 56
     this.camera.updateProjectionMatrix()
-    this.renderer.setPixelRatio(
-      this.quality * Math.min(devicePixelRatio, 1.6, Math.sqrt(2580000 / (innerWidth * innerHeight))),
-    )
-    this.renderer.setSize(innerWidth, innerHeight)
+    const dpr = this.quality * Math.min(devicePixelRatio, 1.6, Math.sqrt(2580000 / (w * h)))
+    this.currentDpr = dpr
+    this.renderer.setPixelRatio(dpr)
+    this.renderer.setSize(w, h)
     this.look.resize()
     this.fx.resize()
     if (this.wave && !this.input.active) this.render(0)
   }
   prepareRound() {
+    this.stopShowcase()
     for (const e of this.foes) this.removeFoe(e)
     for (const b of this.bolts) this.scene.remove(b.obj)
     this.foes = []
@@ -220,7 +366,8 @@ export class Game {
     this.arya.root.position.set(0, 0, 10)
     this.yaw = this.vy = this.jumps = this.dash = this.slow = this.q = this.e = this.fire = 0
     this.combo = this.chain = this.next = this.invincible = this.time = this.hitStop = this.shake = 0
-    this.points = this.wave = this.kills = this.bestChain = 0
+    this.points = this.wave = this.kills = this.bestChain = this.overdriveCount = 0
+    this.fovPunch = 0
     this.hp = 100
     this.energy = 2
     this.focus = this.counters = 0
@@ -288,6 +435,7 @@ export class Game {
       })
     })
     this.fx.message(this.wave === 5 ? 'HARIMAU ZERO' : 'WAVE  ' + toText(this.wave))
+    if (this.wave === 5) this.onEgg?.('harimau-salute')
     sound.play('wave')
   }
   private removeFoe(e: Foe) {
@@ -315,11 +463,13 @@ export class Game {
         this.sampleTime = this.sampleFrames = 0
       }
     }
-    const elapsed = clamp(delta, 0, 0.065)
+    const elapsed = clamp(delta, 0, 0.05)
     this.lastFrame = now
     const dt = this.hitStop > 0 ? elapsed * 0.12 : elapsed
     this.hitStop = Math.max(0, this.hitStop - elapsed)
     this.time += dt
+    this.fovPunch = T.MathUtils.damp(this.fovPunch, 0, 9, elapsed)
+    this.stepAtmosphere(elapsed)
     this.fire = Math.max(0, this.fire - dt)
     this.q = Math.max(0, this.q - dt)
     this.e = Math.max(0, this.e - dt)
@@ -371,21 +521,24 @@ export class Game {
     this.yaw=follow.yaw
     this.pitch=clamp(follow.pitch,-.616-.073*pos.y,.24)
     i.dx = i.dy = 0
-    const local = new V(
+    _local.set(
       +k.has('KeyD') - +k.has('KeyA') + i.x,
       0,
       +k.has('KeyS') - +k.has('KeyW') + i.y,
     ).clampLength(0, 1)
-    const dir = local.clone().applyAxisAngle(up, this.yaw)
+    _dir.copy(_local).applyAxisAngle(up, this.yaw)
     this.energy = Math.min(2, this.energy + dt * 0.55)
     const blink = a.has('ShiftLeft') || a.has('ShiftRight')
     if (this.blinkInput.take(blink, this.energy >= 1 && this.dash <= 0, dt)) {
       this.energy--
       this.dash = 0.168
       this.invincible = Math.max(this.invincible, 0.29)
-      this.dashVector.copy(dir.lengthSq() ? dir.normalize() : new V(0, 0, -1).applyAxisAngle(up, this.yaw))
+      if (_dir.lengthSq()) this.dashVector.copy(_dir).normalize()
+      else this.dashVector.set(0, 0, -1).applyAxisAngle(up, this.yaw)
+      sound.setPan(_local.x * 0.65)
       if (this.incoming && this.eta <= counterWindow) this.counter(this.incoming)
       else {
+        this.fovPunch = 3.2 * this.punchScale
         sound.play('dash')
         this.fx.sparks(pos, lime, 10)
       }
@@ -399,17 +552,24 @@ export class Game {
     if (a.has('KeyQ') && this.q <= 0) {
       this.slow = 4.8
       this.q = 16
+      this.overdriveCount++
+      this.fovPunch = -4.2 * this.punchScale
       this.fx.flash = 0.13
       sound.play('power')
       this.fx.shock(pos, 10)
+      if (this.overdriveCount >= 2 || pos.distanceToSquared(arenaRelics.tehPos) < 64) {
+        this.onEgg?.('teh-tarik-kurang-manis')
+      }
     }
     if (a.has('KeyE') && this.e <= 0) {
       this.e = 5
       this.invincible = Math.max(this.invincible, 0.36)
       this.shake = 0.049
+      this.fovPunch = 5.0 * this.punchScale
       sound.play('arc')
       this.fx.shock(pos, 8, true)
       this.fx.sparks(pos, cyan, 26)
+      if (this.slow > 0) this.onEgg?.('balas-master')
       for (const foe of this.foes.slice())
         if (foe.drop <= targetableDrop && foe.obj.position.distanceTo(pos) < 8.15) this.hit(foe, 145, false)
       this.bolts = this.bolts.filter((b) => {
@@ -422,7 +582,9 @@ export class Game {
     const blinkTime = Math.min(this.dash, dt)
     if (blinkTime) move(pos, this.dashVector, 32 * blinkTime, pos.y, 0.417)
     this.dash -= blinkTime
-    move(pos, dir, 7.4 * (dt - blinkTime), pos.y, 0.417)
+    move(pos, _dir, 7.4 * (dt - blinkTime), pos.y, 0.417)
+    // Proximity Easter egg checks along Jalan Alor rooftop stalls
+    if (pos.distanceToSquared(arenaRelics.catPos) < 16) this.onEgg?.('jalan-alor-cat')
     let floor = 0
     for (const o of obstacles)
       if (
@@ -441,8 +603,11 @@ export class Game {
       }
     }
     player.rotation.y = this.yaw
-    const pitch=this.framing.aim(this.camera,pos,this.yaw,this.pitch,prefs.shake?this.shake:0)
-    this.arya.pose(dt,this.time,local,floor,pitch,this.fire*9,this.dash>0,this.fx.hurt)
+    const baseFov = this.camera.aspect < 0.9 ? 69 : 56
+    this.camera.fov = baseFov + this.fovPunch
+    this.camera.updateProjectionMatrix()
+    const pitch=this.framing.aim(this.camera,pos,this.yaw,this.pitch,prefs.shake?this.shake*this.punchScale:0)
+    this.arya.pose(dt,this.time,_local,floor,pitch,this.fire*9,this.dash>0,this.fx.hurt)
   }
   private moveFoes(dt: number, entranceTime: number) {
     const pos = this.arya.root.position
@@ -450,7 +615,7 @@ export class Game {
       const p = e.obj.position
       const boss = e.kind === 'boss',
         walker = e.kind === 'sentinel'
-      const delta = pos.clone().sub(p)
+      const delta = _delta.copy(pos).sub(p)
       delta.y = 0
       const dist = delta.length()
       e.obj.rotation.y = Math.atan2(delta.x, delta.z)
@@ -471,14 +636,15 @@ export class Game {
       const side = Math.sin(e.phase * 1.38)
       const approach = clamp((dist - (walker ? 3.3 : boss ? 9 : 7.1)) * 0.43, -1, 1)
       delta.normalize()
-      const v = delta.clone().multiplyScalar(approach)
-      v.add(new V(delta.z, 0, -delta.x).multiplyScalar(side * (walker ? 0.31 : 0.77)))
+      const v = _vel.copy(delta).multiplyScalar(approach)
+      _side.set(delta.z, 0, -delta.x).multiplyScalar(side * (walker ? 0.31 : 0.77))
+      v.add(_side)
       for (const other of this.foes) {
         if (other === e || other.drop > 0) continue
-        const repel = p.clone().sub(other.obj.position)
-        repel.y = 0
+        _repel.copy(p).sub(other.obj.position)
+        _repel.y = 0
         const radius = boss || other.kind === 'boss' ? 4.5 : 2.2
-        if (repel.length() < radius) v.add(repel.normalize().multiplyScalar(1.24))
+        if (_repel.length() < radius) v.add(_repel.normalize().multiplyScalar(1.24))
       }
       move(
         p,
@@ -508,27 +674,25 @@ export class Game {
       e.charge.visible = e.cd < (boss ? tigerWindup : 0.5)
       if (e.charge.visible) e.charge.scale.setScalar(1.21 + Math.abs(Math.sin(e.phase * 19)))
       if (e.cd <= 0) {
-        const origin = p.clone().add(new V(0, 0, e.obj.scale.x * 0.58).applyQuaternion(e.obj.quaternion))
-        const aim = pos
-          .clone()
-          .add(new V(0, 1.095, 0))
-          .sub(origin)
-          .normalize()
+        _shotOrigin.set(0, 0, e.obj.scale.x * 0.58).applyQuaternion(e.obj.quaternion).add(p)
+        _shotAim.copy(pos).setY(pos.y + 1.095).sub(_shotOrigin).normalize()
         const count = attack?.wings ?? 0
         for (let j = -count; j <= count; j++) {
-          const velocity = aim
+          const velocity = _shotAim
             .clone()
             .applyAxisAngle(up, j * (attack?.spread ?? 0))
             .multiplyScalar(attack?.speed ?? (walker ? 9 : 7.77))
           const obj = makeBolt()
-          obj.position.copy(origin)
-          obj.lookAt(origin.clone().add(velocity))
+          obj.position.copy(_shotOrigin)
+          _end.copy(_shotOrigin).add(velocity)
+          obj.lookAt(_end)
           this.scene.add(obj)
           this.bolts.push({
             obj, velocity, damage: boss ? 13 : walker ? 11 : 8,
-            owner: e, blockedAt: coverTime(origin, velocity, cover),
+            owner: e, blockedAt: coverTime(_shotOrigin, velocity, cover),
           })
         }
+        sound.setPan(clamp((p.x - pos.x) * 0.05, -0.75, 0.75))
         sound.play('enemy')
         e.beat++
         e.cd = attack?.cooldown ?? (walker ? 2.14 : 2.875) + 0.31 * (1 + Math.sin(e.phase + e.beat))
@@ -592,6 +756,8 @@ export class Game {
       this.hit(target, target.kind === 'boss' ? 230 : 92, true)
     }
     this.hitStop = Math.max(this.hitStop, 0.081)
+    this.fovPunch = -3.8 * this.punchScale
+    if (this.counters >= 2) this.onEgg?.('balas-master')
     sound.play('balas')
     sound.payoff()
   }
@@ -627,36 +793,39 @@ export class Game {
     })
   }
   private shoot() {
-    const ray = new T.Ray(this.camera.position, new V(0, 1-2*this.framing.reticle, .5).unproject(this.camera).sub(this.camera.position).normalize())
+    _ray.origin.copy(this.camera.position)
+    _ray.direction.set(0, 1 - 2 * this.framing.reticle, 0.5).unproject(this.camera).sub(this.camera.position).normalize()
     let nearest = 70,
       target: Foe | undefined,
       crit = false
-    const contact = new V()
     for (const box of cover)
-      if (ray.intersectBox(box, contact)) nearest = Math.min(nearest, contact.distanceTo(ray.origin))
-    if (ray.direction.y < 0) nearest = Math.min(nearest, -ray.origin.y / ray.direction.y)
+      if (_ray.intersectBox(box, _contact)) nearest = Math.min(nearest, _contact.distanceTo(_ray.origin))
+    if (_ray.direction.y < 0) nearest = Math.min(nearest, -_ray.origin.y / _ray.direction.y)
     for (const e of this.foes) {
       if (e.drop > targetableDrop) continue
       const p = e.obj.position,
         s = e.obj.scale.x
-      const dist = ray.origin.distanceTo(p)
+      const dist = _ray.origin.distanceTo(p)
       const assist = Math.min(0.86, dist * (smallScreen ? 0.048 : 0.018))
-      const core = p.clone().add(new V(0, 0, 0.439 * s).applyQuaternion(e.obj.quaternion))
-      const hitCore = ray.distanceToPoint(core) < 0.216 * s + 0.31 * assist
-      const hitBody = ray.distanceToPoint(p) < 0.732 * s + assist
-      const legs =
-        e.kind === 'sentinel' && ray.distanceToPoint(p.clone().add(new V(0, -0.94, 0))) < 0.663 + assist
+      _core.set(0, 0, 0.439 * s).applyQuaternion(e.obj.quaternion).add(p)
+      const hitCore = _ray.distanceToPoint(_core) < 0.216 * s + 0.31 * assist
+      const hitBody = _ray.distanceToPoint(p) < 0.732 * s + assist
+      _legs.set(p.x, p.y - 0.94, p.z)
+      const legs = e.kind === 'sentinel' && _ray.distanceToPoint(_legs) < 0.663 + assist
       if ((hitCore || hitBody || legs) && dist - s * 0.42 < nearest) {
         nearest = dist - s * 0.42
         target = e
         crit = hitCore
       }
     }
-    const end = target ? target.obj.position.clone() : ray.at(nearest, contact)
-    this.fx.tracer(this.arya.muzzle.getWorldPosition(new V()), end)
-    this.fx.sparks(end, target ? lime : 0xffb947, target ? 5 : 2)
+    if (target) _end.copy(target.obj.position)
+    else _ray.at(nearest, _end)
+    this.arya.muzzle.getWorldPosition(_muzzle)
+    this.fx.tracer(_muzzle, _end)
+    this.fx.sparks(_end, target ? lime : 0xffb947, target ? 5 : 2)
     this.fire = this.slow ? 0.065 : 0.107
     this.shake = Math.max(0.021, this.shake)
+    sound.setPan(target ? clamp((target.obj.position.x - this.arya.root.position.x) * 0.04, -0.5, 0.5) : 0)
     sound.play('shot')
     if (target) {
       const exposed = target.kind === 'boss' && exposedCore(target.beat, target.cd)
@@ -679,6 +848,7 @@ export class Game {
     this.combo++
     this.chain = 3.5
     this.bestChain = Math.max(this.combo, this.bestChain)
+    if (this.combo >= 11) this.onEgg?.('saloma-wau')
     const killed = foe.hp <= 0
     this.points += Math.round(
       (damage + (killed ? (foe.kind === 'boss' ? 2200 : 240) : 0)) * (1 + Math.min(2, this.combo * 0.035)),
@@ -760,8 +930,10 @@ export class Game {
     }
     ability('overdrive', this.q)
     ability('arc', this.e)
+    this.renderer.info.reset()
     this.look.followSun(this.arya.root.position)
     this.updateArena(this.time, this.camera, this.renderer, this.arya.root.position)
     this.look.render(this.focus)
+    this.updatePerf(dt > 0 ? dt : 1 / 60)
   }
 }

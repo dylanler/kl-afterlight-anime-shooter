@@ -49,7 +49,8 @@ function surface(silk = false) {
         metalnessFactor=vFinish.y;`)
       .replace('#include <opaque_fragment>', `
         vec3 n = normal;
-        float edge = 1.-clamp(dot(n,normalize(vViewPosition)),0.,1.);
+        vec3 viewDir = vViewPosition / max(length(vViewPosition), 0.0001);
+        float edge = 1.-clamp(dot(n,viewDir),0.,1.);
         vec3 sun = mat3(viewMatrix)*normalize(vec3(.28,.54,-1.));
         float d = dot(n,sun);
         float side = dot(n,mat3(viewMatrix)*vec3(1.,0.,0.));
@@ -63,6 +64,9 @@ function surface(silk = false) {
         lit += (.14+pigment)*spill;
         lit += (smoothstep(.72,.92,edge)*.54+pow(edge,4.)*.46)*rim;
         lit += smoothstep(.23,.275,d)*(.15*pigment+vec3(.022,.008,.014));
+        // Subtle brushed-metal anisotropic highlight on metallic alloy trims
+        float aniso = step(0.45, vFinish.y) * pow(max(0., 1. - abs(dot(n, normalize(viewDir + sun)))), 6.) * 0.28;
+        lit += rim * aniso;
         ${silk ? `
           float band=abs(vHeight-.17+.047*n.x+.015*n.z);
           lit=mix(lit,pigment*vec3(.78,.72,.99),.38);

@@ -8,6 +8,7 @@ import {
   glow,
   group,
   ink,
+  lime,
   paint,
   PI,
   pink,
@@ -15,6 +16,18 @@ import {
   shadow,
   steel,
 } from './graphics'
+
+export const wetBoostUniform = { value: 1.0 }
+export const arenaRelics = {
+  cat: new T.Group(),
+  catTail: new T.Group(),
+  catPos: new T.Vector3(7.6, 0.0, -15.8),
+  catExcited: 0,
+  wau: new T.Group(),
+  wauBoost: 0,
+  tehPos: new T.Vector3(-11.2, 0.0, -15.2),
+  beams: [] as T.Mesh[],
+}
 
 export const X = 19,
   Z = 17
@@ -118,13 +131,14 @@ function deck(scene: T.Scene) {
   mat.onBeforeCompile = shader => {
     shader.uniforms.reflection = {value:target.texture}
     shader.uniforms.time = clock
+    shader.uniforms.wetBoost = wetBoostUniform
     const varying = 'varying vec3 world; varying vec4 clip;\n'
     shader.vertexShader = varying+shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       world=(modelMatrix*vec4(position,1.)).xyz;
       clip=gl_Position;`)
     shader.fragmentShader = varying+`
       uniform sampler2D reflection;
-      uniform float time;
+      uniform float time, wetBoost;
       float hash(vec2 p) {
         vec3 v=fract(p.xyx*vec3(.1031,.11369,.13787));
         v+=dot(v,v.yzx+19.19);
@@ -152,7 +166,8 @@ function deck(scene: T.Scene) {
         diffuseColor.rgb *= 1.-.41*wet-.19*seam;
       `)
       .replace('#include <opaque_fragment>', `
-        vec3 d=normalize(world-cameraPosition);
+        vec3 deltaW = world - cameraPosition;
+        vec3 d = deltaW / max(length(deltaW), 0.0001);
         float fresnel=pow(1.-abs(d.y),3.);
         float ripple=noise(p*vec2(11.,28.)+time*.12)-.5;
         float footprint=max(length(dFdx(p)),length(dFdy(p)));
@@ -167,7 +182,7 @@ function deck(scene: T.Scene) {
                   +texture2D(reflection,uv-blur.yx*vec2(.34,-1.)).rgb);
         float glint = .11*(1.-smoothstep(.0,.014,abs(.49-level)))*max(0.,grain+.22);
         outgoingLight=totalDiffuse*.86 + totalSpecular*.37;
-        outgoingLight+=shine*(.047+.098*wet+.11*puddle+.29*fresnel+glint)*(1.-.6*seam);
+        outgoingLight+=shine*(.047+.098*wet+.11*puddle+.29*fresnel+glint)*(1.-.6*seam)*wetBoost;
         #include <opaque_fragment>
       `)
   }
@@ -367,8 +382,10 @@ export function arena(scene: T.Scene) {
       }
     })
   }
+  buildBukitBintangRelics(scene)
   return (time: number, camera: T.PerspectiveCamera, renderer: T.WebGLRenderer,player:T.Vector3) => {
     animateMarket(time)
+    animateBukitBintangRelics(time)
     const eye = camera.position
     const pad=.29+camera.near*Math.hypot(1,camera.aspect)*Math.tan(camera.fov*PI/360)
     for(const update of edges)update(eye,player,pad)
@@ -377,5 +394,76 @@ export function arena(scene: T.Scene) {
     facade.visible=false
     reflect(camera,renderer,time)
     facade.visible=true
+  }
+}
+
+function buildBukitBintangRelics(scene: T.Scene) {
+  // 1. Kucing Oren Jalan Alor perched near the northern rooftop parapet beside the hawker rail
+  arenaRelics.cat = group(scene, arenaRelics.catPos.x, 1.24, arenaRelics.catPos.z)
+  arenaRelics.cat.rotation.y = -0.55
+  const catForm = new Form('paint')
+  catForm
+    .ball(0xf0852a, 0, 0.16, 0, 0.22, 0.19, 0.3, 0.012)
+    .ball(0xffe7c2, 0, 0.13, 0.18, 0.14, 0.13, 0.14, 0.008)
+    .ball(0xf0852a, 0, 0.34, 0.22, 0.16, 0.15, 0.16, 0.012)
+    .box(0xf0852a, -0.09, 0.49, 0.22, 0.07, 0.11, 0.05, 0.008, 0.22)
+    .box(0xf0852a, 0.09, 0.49, 0.22, 0.07, 0.11, 0.05, 0.008, -0.22)
+    .neon(lime, -0.055, 0.36, 0.365, 0.036, 0.026, 0.02)
+    .neon(lime, 0.055, 0.36, 0.365, 0.036, 0.026, 0.02)
+    .build(arenaRelics.cat)
+  arenaRelics.catTail = group(arenaRelics.cat, 0, 0.18, -0.26)
+  new Form('paint').box(0xf0852a, 0, 0.16, -0.05, 0.055, 0.34, 0.055, 0.008, 0, -0.35).build(arenaRelics.catTail)
+  glow(arenaRelics.cat, 0xffae45, 0, 0.35, 0.25, 1.4, 1.4, 0.38)
+
+  // 2. Holographic Cyber Wau Bulan soaring over Bukit Bintang & Menara KL
+  arenaRelics.wau = group(scene, 0, 14.5, -34)
+  const wauForm = new Form('alloy')
+  wauForm
+    .neon(0xffbe3b, 0, 0, -0.5, 4.4, 0.1, 1.2)
+    .neon(pink, 0, 0.04, -0.95, 4.6, 0.08, 0.35)
+    .neon(cyan, 0, 0, 0.75, 2.8, 0.1, 0.9)
+    .box(ink, 0, 0, 0.1, 0.18, 0.14, 2.8)
+    .build(arenaRelics.wau)
+  glow(arenaRelics.wau, 0xffce54, 0, 0.1, 0, 5.2, 5.2, 0.55)
+
+  // 3. Volumetric Bukit Bintang Sky Searchlights sweeping gently above the skyline
+  arenaRelics.beams = []
+  const beamGeo = new T.CylinderGeometry(0.45, 3.8, 52, 12, 1, true)
+  const beamSpecs: [number, number, number, number][] = [
+    [-26, 22, -48, pink],
+    [24, 22, -52, cyan],
+    [6, 24, -64, 0x9b5cff],
+  ]
+  for (const [x, y, z, col] of beamSpecs) {
+    const m = new T.Mesh(
+      beamGeo,
+      new T.MeshBasicMaterial({
+        color: col,
+        transparent: true,
+        opacity: 0.065,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        side: T.DoubleSide,
+      }),
+    )
+    m.position.set(x, y, z)
+    scene.add(m)
+    arenaRelics.beams.push(m)
+  }
+}
+
+function animateBukitBintangRelics(t: number) {
+  arenaRelics.catExcited = Math.max(0, arenaRelics.catExcited - 0.016)
+  arenaRelics.cat.position.y =
+    1.24 + Math.sin(t * 2.5) * 0.016 + Math.sin(arenaRelics.catExcited * PI * 4) * 0.18 * arenaRelics.catExcited
+  arenaRelics.catTail.rotation.z = Math.sin(t * (2.8 + arenaRelics.catExcited * 5)) * 0.42
+  arenaRelics.wauBoost = Math.max(0, arenaRelics.wauBoost - 0.01)
+  const wa = t * (0.22 + arenaRelics.wauBoost * 0.35) + 0.6
+  const wr = 32 - arenaRelics.wauBoost * 10
+  arenaRelics.wau.position.set(Math.sin(wa) * wr, 13.5 - arenaRelics.wauBoost * 3 + Math.sin(t * 1.4) * 1.2, -24 - Math.cos(wa) * 18)
+  arenaRelics.wau.rotation.set(0.24, -wa + PI / 2, Math.sin(t * 1.9) * 0.28)
+  for (let i = 0; i < arenaRelics.beams.length; i++) {
+    arenaRelics.beams[i].rotation.z = Math.sin(t * (0.28 + i * 0.07) + i * 2.1) * 0.34
+    arenaRelics.beams[i].rotation.x = 0.18 + Math.cos(t * 0.21 + i) * 0.12
   }
 }

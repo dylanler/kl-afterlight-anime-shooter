@@ -2,6 +2,7 @@ import './style.css'
 import { sound, prefs } from './audio'
 import type { Game } from './game'
 import { icon } from './icons'
+import { StudioController, type EggId } from './studio'
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 document
@@ -18,7 +19,65 @@ let game: Game | undefined
 let starting = false
 let mode: 'menu' | 'play' | 'pause' | 'end' = 'menu'
 let view = ''
+let chantBuffer = ''
 const gameModule = import('./game')
+const studio = new StudioController(
+  {
+    onMood(mood) {
+      sound.setMood(mood)
+      game?.applyTuning(studio.tuning)
+    },
+    onTuning(tuning) {
+      prefs.sfx = tuning.volume
+      sound.sync()
+      game?.applyTuning(tuning)
+    },
+    onPhotoMode() {
+      // Handled via body.photo-mode CSS class
+    },
+    onEggDiscovered(id: EggId) {
+      sound.easterEggChime(id)
+      game?.celebrateRelic(id)
+    },
+    onUiClick() {
+      sound.init()
+      sound.play('select')
+    },
+  },
+  prefs.sfx,
+)
+
+async function ensureGame() {
+  if (game) return game
+  const { Game, ready } = await gameModule
+  await ready
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const hooks = {
+    onEgg: (id: EggId) => studio.discoverEgg(id),
+    onPerf: (perf: import('./studio').StudioPerf) => studio.updatePerfDisplay(perf),
+    getEggsCount: () => studio.found.size,
+  }
+  try {
+    game = new Game(pause, finish, graphicsChanged, hooks)
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    game = new Game(pause, finish, graphicsChanged, hooks)
+  }
+  game.applyTuning(studio.tuning)
+  return game
+}
+
+// Auto-boot live 3D Bukit Bintang rooftop hero showcase on title screen!
+void ensureGame()
+  .then((g) => {
+    if (mode === 'menu' && g.available) {
+      g.startShowcase()
+      document.body.classList.add('live-3d')
+    }
+  })
+  .catch(() => {
+    // Static key-art fallback remains active if WebGL fails
+  })
 function setMode(state: typeof mode) {
   mode = state
   document.body.dataset.mode = state === 'end' ? 'pause' : state
@@ -144,6 +203,7 @@ function settings() {
 function home() {
   panel.close()
   setMode('menu')
+  game?.startShowcase()
   el('start').focus({ preventScroll: true })
 }
 function pausePanel() {
@@ -216,20 +276,9 @@ async function start() {
   el('title').inert = true
   try {
     sound.init()
-    if (!game) {
-      const { Game, ready } = await gameModule
-      await ready
-      // Yield for the loading state before initializing WebGL.
-      await new Promise(resolve => setTimeout(resolve, 0))
-      try {
-        game = new Game(pause, finish, graphicsChanged)
-      } catch {
-        await new Promise(resolve => setTimeout(resolve, 450))
-        game = new Game(pause, finish, graphicsChanged)
-      }
-    }
-    game.prepareRound()
-    if (!game.available || document.hidden) {
+    const g = await ensureGame()
+    g.prepareRound()
+    if (!g.available || document.hidden) {
       setMode('pause')
       graphicsChanged()
     } else resume()
@@ -281,12 +330,69 @@ document.addEventListener('click', (e) => {
   if ((e.target as HTMLElement).closest('button')) {
     sound.init()
     sound.play('select')
+    return
+  }
+  if ((mode === 'menu' || studio.tuning.photoMode) && game && !(e.target as HTMLElement).closest('#studio-hud, dialog')) {
+    const relic = game.pickRelic(e.clientX, e.clientY)
+    if (relic) studio.discoverEgg(relic)
   }
 })
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+  if (e.code === 'F2') {
+    e.preventDefault()
+    studio.toggle()
+    return
+  }
+  const inInput =
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLTextAreaElement ||
+    e.target instanceof HTMLSelectElement
+  if (inInput) {
+    if (e.code === 'Escape') {
+      studio.setOpen(false)
+      ;(e.target as HTMLElement).blur()
+    }
+    return
+  }
+  if (e.code === 'KeyP' && !panel.open) {
+    e.preventDefault()
+    studio.setPhotoMode(!studio.tuning.photoMode)
+    return
+  }
+  if (e.code === 'Escape') {
+    if (studio.tuning.photoMode) {
+      studio.setPhotoMode(false)
+      e.preventDefault()
+      return
+    }
+    if (studio.open) {
+      studio.setOpen(false)
+      e.preventDefault()
+      return
+    }
+  }
   if (e.code === 'KeyM') mute()
   if (e.code === 'KeyF') void full()
+  if (e.key.length === 1 && /[a-z]/i.test(e.key)) {
+    chantBuffer = (chantBuffer + e.key.toUpperCase()).slice(-10)
+    if (chantBuffer.endsWith('OREN')) {
+      studio.discoverEgg('jalan-alor-cat')
+      chantBuffer = ''
+    } else if (chantBuffer.endsWith('WAU')) {
+      studio.discoverEgg('saloma-wau')
+      chantBuffer = ''
+    } else if (chantBuffer.endsWith('TEHTARIK')) {
+      studio.discoverEgg('teh-tarik-kurang-manis')
+      chantBuffer = ''
+    } else if (chantBuffer.endsWith('BALAS')) {
+      studio.discoverEgg('balas-master')
+      chantBuffer = ''
+    } else if (chantBuffer.endsWith('HARIMAU')) {
+      studio.discoverEgg('harimau-salute')
+      chantBuffer = ''
+    }
+  }
   if (e.code === 'KeyP' && mode === 'pause' && view === 'pause') {
     e.stopPropagation()
     resume()

@@ -92,6 +92,14 @@
       </div>
     </div>
     <aside>
+      <button id="studio-btn" class="square" title="Studio Director (F2)" aria-label="Studio Director">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M4 7h16M4 12h16M4 17h16" />
+          <circle cx="9" cy="7" r="2" fill="currentColor" stroke="none" />
+          <circle cx="15" cy="12" r="2" fill="currentColor" stroke="none" />
+          <circle cx="10" cy="17" r="2" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
       <button id="sound" class="square" title="Mute (M)" aria-label="Mute audio" data-icon="sound"></button>
       <button
         id="full"
@@ -109,6 +117,47 @@
         hidden
       ></button>
     </aside>
+    <div id="egg-toast" aria-live="polite"></div>
+    <div id="photo-exit" hidden>Photo Mode · Press <kbd>P</kbd> or <kbd>Esc</kbd></div>
+    <section id="studio-hud" hidden aria-label="Studio Director">
+      <header class="studio-head">
+        <div>
+          <span class="studio-kicker">Studio Nusantara</span>
+          <h2>Afterlight Director</h2>
+        </div>
+        <button id="studio-close" class="studio-x" aria-label="Close Studio Director">&times;</button>
+      </header>
+      <div class="studio-block">
+        <div class="studio-label">Bukit Bintang Mood</div>
+        <div id="studio-moods" class="studio-pills"></div>
+      </div>
+      <div class="studio-block">
+        <div class="studio-label">Grading &amp; Feel</div>
+        <label class="studio-slider"><span>Exposure</span><input id="sl-exposure" type="range" min="0.70" max="1.45" step="0.02" value="1.08" /><output id="out-exposure">1.08</output></label>
+        <label class="studio-slider"><span>Neon Bloom</span><input id="sl-bloom" type="range" min="0.10" max="0.80" step="0.02" value="0.34" /><output id="out-bloom">0.34</output></label>
+        <label class="studio-slider"><span>Wet Deck</span><input id="sl-wet" type="range" min="0.30" max="1.80" step="0.05" value="1.00" /><output id="out-wet">1.00</output></label>
+        <label class="studio-slider"><span>FOV Punch</span><input id="sl-punch" type="range" min="0" max="1.6" step="0.05" value="1.00" /><output id="out-punch">1.00</output></label>
+        <label class="studio-slider"><span>Master SFX</span><input id="sl-vol" type="range" min="0" max="100" step="2" value="70" /><output id="out-vol">70%</output></label>
+      </div>
+      <div class="studio-block">
+        <div class="studio-row">
+          <button id="btn-photo" class="studio-action">Photo Mode (P)</button>
+          <button id="btn-reset-tuning" class="studio-action ghost">Reset</button>
+        </div>
+      </div>
+      <div class="studio-block">
+        <div class="studio-label">Jalan Alor Relics <span id="egg-count">0 / 5</span></div>
+        <ul id="egg-list" class="egg-list"></ul>
+      </div>
+      <div class="studio-block perf-grid">
+        <div><span>FPS</span><b id="pf-fps">60</b></div>
+        <div><span>Frame</span><b id="pf-ms">16.6ms</b></div>
+        <div><span>Draws</span><b id="pf-draws">0</b></div>
+        <div><span>Tris</span><b id="pf-tris">0k</b></div>
+        <div><span>DPR</span><b id="pf-dpr">1.0</b></div>
+        <div><span>Tier</span><b id="pf-tier">ULTRA</b></div>
+      </div>
+    </section>
     <dialog id="panel"></dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

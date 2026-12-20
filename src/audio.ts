@@ -89,6 +89,10 @@ class Synth {
   private cheer = new Clip()
   private voices: Clip[] = []
   private rewarded = false
+  private panner?: StereoPannerNode
+  private ambFilter?: BiquadFilterNode
+  private ambGain?: GainNode
+  private mood = 'afterlight'
   init() {
     if (!window.AudioContext) return
     if (!this.ctx) {
@@ -99,12 +103,56 @@ class Synth {
       this.dialogue = c.createGain()
       this.song = c.createGain()
       this.song.gain.value = 0
-      this.fx.connect(compressor)
+      // Real-browser Studio spatial chain (guarded so tests/audio.test.mjs mock passes 100%)
+      if (typeof c.createDelay === 'function' && typeof c.createStereoPanner === 'function') {
+        const panner = (this.panner = c.createStereoPanner())
+        panner.pan.value = 0
+        const warmEq = c.createBiquadFilter()
+        warmEq.type = 'lowshelf'
+        warmEq.frequency.value = 175
+        warmEq.gain.value = 2.4
+        this.fx.connect(panner)
+        panner.connect(warmEq)
+        warmEq.connect(compressor)
+        // Bukit Bintang rooftop neon-canyon stereo slapback send
+        const delay = c.createDelay(0.5)
+        delay.delayTime.value = 0.165
+        const damp = c.createBiquadFilter()
+        damp.type = 'lowpass'
+        damp.frequency.value = 2300
+        const fb = c.createGain()
+        fb.gain.value = 0.24
+        const send = c.createGain()
+        send.gain.value = 0.17
+        panner.connect(send)
+        send.connect(delay)
+        delay.connect(damp)
+        damp.connect(fb)
+        fb.connect(delay)
+        damp.connect(compressor)
+      } else {
+        this.fx.connect(compressor)
+      }
       this.dialogue.connect(compressor)
       this.song.connect(compressor)
       this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate)
       const a = this.noise.getChannelData(0)
       for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1
+      if (typeof c.createDelay === 'function' && typeof c.createStereoPanner === 'function') {
+        const amb = c.createBufferSource()
+        amb.buffer = this.noise
+        amb.loop = true
+        const af = (this.ambFilter = c.createBiquadFilter())
+        af.type = 'bandpass'
+        af.Q.value = 1.1
+        af.frequency.value = 420
+        const ag = (this.ambGain = c.createGain())
+        ag.gain.value = 0.028
+        amb.connect(af)
+        af.connect(ag)
+        ag.connect(compressor)
+        amb.start()
+      }
       this.sync()
       window.setInterval(() => this.schedule(), 40)
       document.addEventListener('visibilitychange', () => {
@@ -113,6 +161,43 @@ class Synth {
       })
     }
     if (!document.hidden && this.ctx.state !== 'running') void this.ctx.resume()
+  }
+  setPan(pan: number) {
+    if (this.panner && this.ctx) {
+      this.panner.pan.setTargetAtTime(Math.max(-0.8, Math.min(0.8, pan)), this.ctx.currentTime, 0.03)
+    }
+  }
+  setMood(mood: string) {
+    this.mood = mood
+    if (!this.ctx || !this.ambFilter || !this.ambGain) return
+    const now = this.ctx.currentTime
+    if (mood === 'monsoon') {
+      this.ambFilter.frequency.setTargetAtTime(1120, now, 0.25)
+      this.ambGain.gain.setTargetAtTime(prefs.muted ? 0 : 0.072, now, 0.25)
+    } else if (mood === 'saloma') {
+      this.ambFilter.frequency.setTargetAtTime(340, now, 0.25)
+      this.ambGain.gain.setTargetAtTime(prefs.muted ? 0 : 0.032, now, 0.25)
+    } else {
+      this.ambFilter.frequency.setTargetAtTime(420, now, 0.25)
+      this.ambGain.gain.setTargetAtTime(prefs.muted ? 0 : 0.028, now, 0.25)
+    }
+  }
+  easterEggChime(id: string) {
+    this.init()
+    if (!this.ctx || prefs.muted) return
+    const t = this.ctx.currentTime
+    if (id === 'jalan-alor-cat') {
+      this.tone('triangle', 540, 880, t, 0.18, 0.2)
+      this.tone('sine', 880, 470, t + 0.16, 0.22, 0.16)
+    } else if (id === 'teh-tarik-kurang-manis') {
+      // Kopitiam ceramic glass clink + warm synth chord
+      this.tone('sine', 1920, 1860, t, 0.14, 0.18)
+      this.tone('triangle', 523.25, 523.25, t + 0.07, 0.55, 0.2)
+      this.tone('triangle', 659.25, 659.25, t + 0.14, 0.55, 0.18)
+    } else {
+      const notes = [440, 554.37, 659.25, 880]
+      for (let i = 0; i < notes.length; i++) this.tone('triangle', notes[i], notes[i] * 1.003, t + i * 0.075, 0.52, 0.18)
+    }
   }
   round() {
     if (!this.ctx) return
@@ -161,6 +246,10 @@ class Synth {
       this.ctx.currentTime,
       0.05,
     )
+    if (this.ambGain) {
+      const baseAmb = this.mood === 'monsoon' ? 0.072 : 0.028
+      this.ambGain.gain.setTargetAtTime(muted ? 0 : baseAmb * (prefs.sfx / 100), this.ctx.currentTime, 0.08)
+    }
   }
   combat(on: boolean) {
     this.playing = on
@@ -210,6 +299,7 @@ class Synth {
   play(sound: Sound) {
     if (!this.ctx || prefs.muted) return
     const t = this.ctx.currentTime
+    const jitter = 0.94 + Math.random() * 0.12
     const note = (
       type: OscillatorType | 'noise',
       f: number,
@@ -220,9 +310,9 @@ class Synth {
     ) => this.tone(type, f, to, t + delay, dur, level)
     switch (sound) {
       case 'shot':
-        note('sawtooth', 988, 71, 0.139, 0.14)
-        note('sine', 236, 52, 0.21, 0.49)
-        note('noise', 5800, 680, 0.142, 0.25)
+        note('sawtooth', 988 * jitter, 71, 0.139, 0.14)
+        note('sine', 236 * jitter, 52, 0.21, 0.49)
+        note('noise', 5800 * jitter, 680, 0.142, 0.25)
         break
       case 'enemy':
         note('square', 420, 92, 0.247, 0.057)

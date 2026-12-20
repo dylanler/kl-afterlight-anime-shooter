@@ -4,6 +4,7 @@ import type { Foe } from './game'
 
 export const aimHeight = .425
 const up = new V(0,1,0)
+const _followDelta = new V()
 export class Framing {
   private idle = 0
   private spread = 0
@@ -19,14 +20,14 @@ export class Framing {
     let angle=Infinity, elevation=pitch, width=0
     for(const e of foes) {
       if(e.drop>0)continue
-      const delta=e.obj.position.clone().sub(pos).applyAxisAngle(up,-yaw)
-      const range=Math.hypot(delta.x,delta.z)
-      const bearing=Math.atan2(-delta.x,-delta.z)
+      _followDelta.copy(e.obj.position).sub(pos).applyAxisAngle(up,-yaw)
+      const range=Math.hypot(_followDelta.x,_followDelta.z)
+      const bearing=Math.atan2(-_followDelta.x,-_followDelta.z)
       if(Math.abs(bearing)<Math.abs(angle)){
         angle=bearing
-        elevation=Math.atan2(delta.y-1.61,Math.max(1,range))-.08
+        elevation=Math.atan2(_followDelta.y-1.61,Math.max(1,range))-.08
       }
-      if(delta.z<0)width=Math.max(width,Math.abs(delta.x)/(4-delta.z))
+      if(_followDelta.z<0)width=Math.max(width,Math.abs(_followDelta.x)/(4-_followDelta.z))
     }
     this.spread=T.MathUtils.damp(this.spread,clamp((width-.52)*2.1,0,1),3,dt)
     if(this.idle>1.65 && isFinite(angle)){

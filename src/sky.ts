@@ -17,12 +17,14 @@ const sunset = panorama('skyline')
 const dusk = panorama('night')
 export const skyReady = Promise.allSettled([sunset.ready, dusk.ready])
 
+export const skyTintUniform = { value: new T.Vector3(1.04, 0.99, 1.05) }
+
 // Reconstruct a ray for every pixel. Only the horizon samples the paintings.
 // Keep the repeating edges within the open sky on either side of each painting.
 export function sky(scene: T.Scene) {
   const backdrop = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
     depthWrite: false,
-    uniforms: { sunset, dusk },
+    uniforms: { sunset, dusk, skyTint: skyTintUniform },
     vertexShader: `
       varying vec3 ray;
       void main() {
@@ -33,6 +35,7 @@ export function sky(scene: T.Scene) {
     fragmentShader: `
       varying vec3 ray;
       uniform sampler2D sunset, dusk;
+      uniform vec3 skyTint;
 
       float hash(vec2 p) {
         vec3 q = fract(p.xyx * vec3(.1031,.1030,.0973));
@@ -93,7 +96,7 @@ export function sky(scene: T.Scene) {
           if(sector<-.5) fade = max(fade,smoothstep(.71,.86,v)*(1.-smoothstep(.10,.24,abs(u-.433))));
           color = mix(mix(vec3(.018,.009,.064),city,smoothstep(.04,.25,v)),color,fade);
         }
-        gl_FragColor = vec4(color,1.);
+        gl_FragColor = vec4(color * skyTint, 1.);
         #include <colorspace_fragment>
         float grain = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
         gl_FragColor.rgb += (grain-.5)*1.65/255.;
